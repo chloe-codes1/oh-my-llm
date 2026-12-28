@@ -1,5 +1,5 @@
 #!/bin/bash
-# Refuses private text in tracked files. Pass --staged to look only at the files of the next commit.
+# Refuses private text in tracked files. Pass --staged to look only at the next commit: its files and its author.
 # Your own words, one per line, go in ~/.config/oh-my-llm/private-words or $PRIVATE_WORDS.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -27,5 +27,11 @@ search "Email address" -P '[A-Za-z0-9._%+-]+@(?!example\.|users\.noreply\.|norep
 words=$(mktemp)
 trap 'rm -f "$words"' EXIT
 { cat "$HOME/.config/oh-my-llm/private-words" 2>/dev/null || true; printf '%s\n' "${PRIVATE_WORDS:-}"; } | grep -v '^ *$' > "$words" || true
-[ ! -s "$words" ] || search "Private word" -i -F -f "$words"
+if [ -s "$words" ]; then
+  search "Private word" -i -F -f "$words"
+  if [ "${1:-}" = --staged ] && { git var GIT_AUTHOR_IDENT; git var GIT_COMMITTER_IDENT; } | grep -i -F -f "$words" >&2; then
+    echo "Private word in the name or email of this commit. Set user.name and user.email in this repository." >&2
+    failed=1
+  fi
+fi
 exit "$failed"
