@@ -29,5 +29,6 @@ It refuses home folder paths and email addresses. To refuse your own words too, 
 ## Release
 
 1. Set the version in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, and move the entries in `CHANGELOG.md` under it.
-2. Tag the commit `vX.Y.Z` and push the tag. The release workflow builds the programs and attaches `oml.rb`.
-3. Copy `oml.rb` to `Formula/` in the `homebrew-tap` repository.
+2. Tag the commit `vX.Y.Z` and push the tag. The release workflow builds the programs, attaches `oml.rb` and copies it to the `homebrew-tap` repository.
+
+The last step uses the secret `TAP_KEY`, a deploy key that can write only to `homebrew-tap`.
