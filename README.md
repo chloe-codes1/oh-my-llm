@@ -1,6 +1,6 @@
 # oh-my-llm
 
-Turn your Mac into a private LLM server for Claude Code and Codex.
+Use your Mac as a private LLM server for Claude Code and Codex.
 
 `oml` runs on your laptop. It shows what the server is doing, and starts your coding agents on the server's model instead of a cloud API.
 
