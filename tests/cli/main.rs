@@ -1,0 +1,332 @@
+mod home;
+
+use std::{
+    fs,
+    io::Read,
+    process::Stdio,
+    thread,
+    time::{Duration, Instant},
+};
+
+use serde_json::json;
+
+use home::{Home, json, succeed, text};
+
+const CONFIG: &str = r#"
+ssh = ["at-home", "away"]
+url = "http://llm.example:11434/"
+model = "small-model"
+context = 65536
+[services]
+ollama = "local.ollama"
+chat = "local.chat"
+notes = "local.notes"
+"#;
+
+const TAGS: &str =
+    r#"{"models":[{"name":"small-model:latest","size":19569275920},{"name":"other:30b","size":18556700761}]}"#;
+const RUNNING: &str = r#"{"models":[{"name":"small-model:latest","size":23100000000,"context_length":65536,"expires_at":"2026-01-02T03:34:05-08:00"}]}"#;
+
+/// A home whose `ssh` runs the script here, among stand-ins for the programs of a server.
+fn server() -> Home {
+    let home = Home::new();
+    configure(&home, CONFIG);
+    home.tool("ssh", r#"case "$*" in *"-t --"*) exit 0 ;; esac; exec sh -s"#);
+    home.tool("uptime", "echo '10:00  up 3 days,  4:34, 2 users, load averages: 1.00 2.00 3.00'");
+    home.tool("memory_pressure", "echo 'System-wide memory free percentage: 15%'");
+    home.tool(
+        "sysctl",
+        r#"case "$2" in vm.swapusage) echo 'total = 2048.00M  used = 1000.50M  free = 1047.50M' ;; *) echo 26624 ;; esac"#,
+    );
+    home.tool("df", "echo Filesystem; echo '/dev/disk1 1000000 1 400000 60% /System/Volumes/Data'");
+    home.tool(
+        "ioreg",
+        r#"echo '"Device Utilization %"=42,"In use system memory"=21700000000,"Alloc system memory"=9'"#,
+    );
+    let log = home.path.join("ollama.log");
+    fs::write(
+        &log,
+        "noise\n\
+         [GIN] 2026/01/02 - 03:04:05 | 200 |  1.5s |  127.0.0.1 | POST     \"/v1/messages?beta=true\"\n\
+         [GIN] 2026/01/02 - 03:04:06 | 200 |  2.5s |  127.0.0.1 | GET      \"/api/tags\"\n\
+         [GIN] 2026/01/02 - 03:04:07 | 500 |  7m0s |  127.0.0.1 | POST     \"/v1/responses\"\n\
+         [GIN] 2026/01/02 - 03:04:08 | 200 |  3.5s |  127.0.0.1 | POST     \"/api/chat\"\n",
+    )
+    .unwrap();
+    home.tool(
+        "launchctl",
+        &format!(
+            r#"case "$2" in
+system/local.ollama) printf '\tstate = running\n\tstdout path = {}\n\t\tOLLAMA_CONTEXT_LENGTH => 65536\n' ;;
+system/local.chat) printf '\tstate = not running\n' ;;
+*) exit 113 ;;
+esac"#,
+            log.display()
+        ),
+    );
+    home.tool("curl", &format!("case \"$*\" in *api/ps) echo '{RUNNING}' ;; *api/tags) echo '{TAGS}' ;; esac"));
+    home.tool("claude", r#"env | grep -E '^(ANTHROPIC|CLAUDE_CODE|SLASH)' | sort; printf '<%s>\n' "$@""#);
+    home.tool("codex", r#"printf '<%s>\n' "$@""#);
+    home
+}
+
+fn configure(home: &Home, config: &str) {
+    let folder = home.path.join(".config/oh-my-llm");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("config.toml"), config).unwrap();
+}
+
+#[test]
+fn status_reports_what_the_server_says() {
+    let mut status = json(&server().run(&["status", "--json"]));
+    assert!(status["clock"].take().is_string());
+    assert_eq!(
+        status,
+        json!({
+            "clock": null,
+            "uptime": "3 days, 4:34",
+            "gpu_percent": 42,
+            "gpu_memory_bytes": 21_700_000_000_u64,
+            "gpu_memory_limit_bytes": 27_917_287_424_u64,
+            "memory_used_percent": 85,
+            "swap_used_bytes": 1_048_576_000,
+            "disk_free_bytes": 409_600_000,
+            "disk_total_bytes": 1_024_000_000,
+            "services": [
+                { "name": "chat", "state": "stopped" },
+                { "name": "notes", "state": "not_installed" },
+                { "name": "ollama", "state": "running" },
+            ],
+            "models": [
+                { "name": "small-model:latest", "disk_bytes": 19_569_275_920_u64, "loaded": {
+                    "memory_bytes": 23_100_000_000_u64, "context": 65536, "expires_at": "2026-01-02T03:34:05-08:00" } },
+                { "name": "other:30b", "disk_bytes": 18_556_700_761_u64, "loaded": null },
+            ],
+            "recent_requests": [
+                { "at": "2026/01/02 03:04:05", "client": "claude_code", "duration": "1.5s", "status": 200 },
+                { "at": "2026/01/02 03:04:07", "client": "codex", "duration": "7m0s", "status": 500 },
+                { "at": "2026/01/02 03:04:08", "client": "chat", "duration": "3.5s", "status": 200 },
+            ],
+            "context": 65536,
+        })
+    );
+}
+
+#[test]
+fn status_draws_the_same_facts_for_people() {
+    let shown = succeed(&server().run(&["status"]));
+    for fact in [
+        "up 3 days, 4:34",
+        "42%",
+        "21.7 / 27.9 GB",
+        "85% used, swap 1.0 GB",
+        "chat          stopped",
+        "notes         not installed",
+        "23.1 GB in memory, 64K context, stays until 03:34",
+        "18.6 GB on disk",
+        "03:04:07  Codex",
+    ] {
+        assert!(shown.contains(fact), "{fact:?} is missing from\n{shown}");
+    }
+    assert!(!shown.contains('\x1b'), "a pipe gets no color codes");
+}
+
+#[test]
+fn what_cannot_be_read_is_unknown_and_not_zero() {
+    let home = server();
+    for tool in ["ioreg", "sysctl", "memory_pressure", "df", "curl", "uptime"] {
+        home.tool(tool, "exit 1");
+    }
+    let status = json(&home.run(&["status", "--json"]));
+    for key in ["gpu_percent", "gpu_memory_limit_bytes", "memory_used_percent", "swap_used_bytes", "models"] {
+        assert!(status[key].is_null(), "{key} is {}", status[key]);
+    }
+    let shown = succeed(&home.run(&["status"]));
+    assert!(shown.contains("Ollama does not answer") && shown.contains("unknown"), "{shown}");
+}
+
+#[test]
+fn the_next_host_is_tried_when_the_first_does_not_answer() {
+    let home = server();
+    home.tool("ssh", r#"case "$*" in *" at-home "*) exit 255 ;; esac; exec sh -s"#);
+    assert_eq!(json(&home.run(&["status", "--json"]))["gpu_percent"], 42);
+}
+
+#[test]
+fn an_unreachable_server_has_its_own_exit_code_and_a_reason() {
+    let home = server();
+    home.tool("ssh", "echo 'Host key verification failed.' >&2; exit 255");
+    let output = home.run(&["status"]);
+    assert_eq!(output.status.code(), Some(3));
+    assert!(text(&output).contains("Host key verification failed."), "{}", text(&output));
+}
+
+#[test]
+fn watch_survives_a_lost_connection() {
+    let home = server();
+    let lost = home.path.join("lost");
+    home.tool("ssh", &format!("[ -e '{}' ] && exit 255; exec sh -s", lost.display()));
+    let mut watch = home.oml().arg("watch").stdout(Stdio::piped()).spawn().unwrap();
+    let mut stdout = watch.stdout.take().unwrap();
+    let mut seen = String::new();
+    let mut wait_for = |fact: &str| {
+        let started = Instant::now();
+        while !seen.contains(fact) {
+            assert!(started.elapsed() < Duration::from_secs(20), "{fact:?} never came:\n{seen}");
+            let mut buffer = [0; 8192];
+            let count = stdout.read(&mut buffer).unwrap();
+            seen.push_str(&String::from_utf8_lossy(&buffer[..count]));
+            thread::sleep(Duration::from_millis(5));
+        }
+        seen.clear();
+    };
+    wait_for("ctrl+c to leave");
+    fs::write(&lost, "").unwrap();
+    wait_for("Trying again");
+    fs::remove_file(&lost).unwrap();
+    wait_for("up 3 days");
+    watch.kill().unwrap();
+    watch.wait().unwrap();
+}
+
+#[test]
+fn free_unloads_every_loaded_model() {
+    let home = server();
+    home.tool("ollama", "[ \"$1\" = ps ] && printf 'NAME ID\\nsmall-model:latest abc\\nother:30b def\\n'; exit 0");
+    let shown = succeed(&home.run(&["free"]));
+    assert!(shown.contains("small-model:latest, other:30b"), "{shown}");
+    assert!(home.calls().contains("ollama stop small-model:latest\nollama stop other:30b"), "{}", home.calls());
+}
+
+#[test]
+fn free_says_when_nothing_was_loaded_and_when_ollama_is_down() {
+    let home = server();
+    home.tool("ollama", "echo 'NAME ID'");
+    assert_eq!(succeed(&home.run(&["free"])), "No model was loaded.");
+    home.tool("ollama", "echo 'could not connect to ollama' >&2; exit 1");
+    let output = home.run(&["free"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output).contains("could not connect to ollama"), "{}", text(&output));
+}
+
+#[test]
+fn restart_uses_the_label_and_leaves_the_password_to_sudo() {
+    let home = server();
+    succeed(&home.run(&["restart", "ollama"]));
+    assert!(
+        home.calls().contains("ssh -t -- at-home sudo launchctl kickstart -k system/local.ollama"),
+        "{}",
+        home.calls()
+    );
+}
+
+#[test]
+fn restart_refuses_a_service_that_is_not_there() {
+    let home = server();
+    assert_eq!(home.run(&["restart", "notes"]).status.code(), Some(1));
+    assert_eq!(home.run(&["restart", "nope"]).status.code(), Some(1));
+    assert!(!home.calls().contains("sudo"), "{}", home.calls());
+}
+
+#[test]
+fn a_dry_run_touches_nothing() {
+    let home = server();
+    let shown = succeed(&home.run(&["restart", "ollama", "--dry-run"]));
+    assert_eq!(shown, "sudo launchctl kickstart -k system/local.ollama");
+    assert!(succeed(&home.run(&["free", "--dry-run"])).contains("ollama stop"));
+    assert_eq!(home.calls(), "");
+}
+
+#[test]
+fn logs_follows_the_file_launchd_writes_to() {
+    let home = server();
+    succeed(&home.run(&["logs"]));
+    let follow = format!("ssh -t -- at-home tail -n 30 -F '{}'", home.path.join("ollama.log").display());
+    assert!(home.calls().contains(&follow), "{}", home.calls());
+    assert_eq!(home.run(&["logs", "chat"]).status.code(), Some(1), "this job has no log file");
+}
+
+#[test]
+fn claude_gets_the_server_and_the_prompt_after_another_option() {
+    let shown = succeed(&server().run(&["claude", "fix the bug", "-p", "--help"]));
+    for line in [
+        "ANTHROPIC_BASE_URL=http://llm.example:11434",
+        "ANTHROPIC_API_KEY=",
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL=small-model",
+        "CLAUDE_CODE_SUBAGENT_MODEL=small-model",
+        "CLAUDE_CODE_MAX_CONTEXT_TOKENS=65536",
+        "SLASH_COMMAND_TOOL_CHAR_BUDGET=5000",
+    ] {
+        assert!(shown.lines().any(|shown| shown == line), "{line:?} is missing from\n{shown}");
+    }
+    assert!(shown.ends_with("<--strict-mcp-config>\n<fix the bug>\n<-p>\n<--help>"), "{shown}");
+}
+
+#[test]
+fn codex_gets_the_server_without_a_profile_file() {
+    let home = server();
+    let shown = succeed(&home.run(&["codex", "exec", "fix the bug"]));
+    for line in [
+        r#"<model="small-model">"#,
+        "<model_context_window=65536>",
+        r#"<model_providers.oml.base_url="http://llm.example:11434/v1/">"#,
+        r#"<model_providers.oml.wire_api="responses">"#,
+    ] {
+        assert!(shown.lines().any(|shown| shown == line), "{line:?} is missing from\n{shown}");
+    }
+    assert!(shown.ends_with("<exec>\n<fix the bug>"), "{shown}");
+    assert!(!home.path.join(".codex").exists());
+}
+
+#[test]
+fn an_agent_does_not_start_when_ollama_does_not_answer() {
+    let home = server();
+    home.tool("curl", "exit 7");
+    for agent in ["claude", "codex"] {
+        let output = home.run(&[agent]);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(text(&output).contains("http://llm.example:11434 does not answer"), "{}", text(&output));
+    }
+    assert!(!home.calls().contains("codex"), "{}", home.calls());
+}
+
+#[test]
+fn doctor_passes_a_healthy_setup_and_names_each_problem() {
+    let home = server();
+    let healthy = CONFIG.replace("chat = \"local.chat\"\nnotes = \"local.notes\"\n", "");
+    configure(&home, &healthy);
+    succeed(&home.run(&["doctor"]));
+
+    configure(&home, &CONFIG.replace("65536", "32768").replace("small-model", "missing"));
+    let output = home.run(&["doctor", "--json"]);
+    assert_eq!(output.status.code(), Some(1));
+    let checks: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
+    let failed: Vec<&str> = checks
+        .iter()
+        .filter(|check| !check["problem"].is_null())
+        .map(|check| check["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(failed, ["service chat", "service notes", "model missing", "context length"]);
+}
+
+#[test]
+fn a_wrong_config_is_refused_before_anything_runs() {
+    let home = server();
+    for (from, to) in [
+        ("local.chat", "x; rm -rf ~"),
+        ("at-home", "-oProxyCommand=evil"),
+        ("http://", "file://"),
+        ("context", "contxt"),
+        ("ollama =", "llm ="),
+        (r#"["at-home", "away"]"#, "[]"),
+    ] {
+        configure(&home, &CONFIG.replace(from, to));
+        let output = home.run(&["status"]);
+        assert_eq!(output.status.code(), Some(2), "{to:?}: {}", text(&output));
+    }
+    fs::remove_dir_all(home.path.join(".config")).unwrap();
+    let output = home.run(&["status"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(text(&output).contains("config.example.toml"), "{}", text(&output));
+    assert_eq!(home.calls(), "");
+}

@@ -1,0 +1,15 @@
+# Copy to ~/.config/oh-my-llm/config.toml
+
+# SSH hosts of the server, tried in this order: at home first, then over Tailscale.
+ssh = ["llm-server", "llm-server-tailscale"]
+
+# Ollama, as this computer reaches it.
+url = "http://llm-server.example.ts.net:11434"
+
+# The model for `oml claude` and `oml codex`, and OLLAMA_CONTEXT_LENGTH on the server.
+model = "qwen3-coder:30b"
+context = 65536
+
+# The name you type = the launchd label on the server. "ollama" is required.
+[services]
+ollama = "local.ollama"

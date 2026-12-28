@@ -1,0 +1,72 @@
+use std::env;
+
+use anyhow::Result;
+use serde::Serialize;
+
+use crate::{
+    agents,
+    config::Config,
+    ssh::Server,
+    status::{self, State},
+};
+
+#[derive(Debug, Serialize)]
+pub(crate) struct Check {
+    pub(crate) name: String,
+    /// What is wrong and how to fix it. `None` when all is well.
+    pub(crate) problem: Option<String>,
+}
+
+pub(crate) fn run(config: &Config, server: &Server<'_>) -> Result<Vec<Check>> {
+    let mut checks = Vec::new();
+    let mut check = |name: String, problem: Option<String>| checks.push(Check { name, problem });
+
+    match status::read(config, server) {
+        Err(error) => check("SSH".to_owned(), Some(format!("{error:#}"))),
+        Ok(status) => {
+            check("SSH".to_owned(), None);
+            for service in &status.services {
+                let name = &service.name;
+                let problem = match service.state {
+                    State::Running => None,
+                    State::Stopped => Some(format!("stopped. Try `oml restart {name}`, then `oml logs {name}`")),
+                    State::NotInstalled => Some("launchd does not know it. Check its label in [services]".to_owned()),
+                };
+                check(format!("service {name}"), problem);
+            }
+            let model = config.model.as_str();
+            let installed = |found: &str| found == model || found.strip_suffix(":latest") == Some(model);
+            check(
+                format!("model {model}"),
+                match &status.models {
+                    None => Some("Ollama does not answer on the server itself. See `oml logs ollama`".to_owned()),
+                    Some(models) if models.iter().any(|found| installed(&found.name)) => None,
+                    Some(_) => Some(format!("not installed. Run `ollama pull {model}` on the server")),
+                },
+            );
+            check(
+                "context length".to_owned(),
+                match status.context {
+                    Some(context) if context == config.context => None,
+                    Some(context) => Some(format!(
+                        "Ollama runs with {context} but the config says {}. Agents would compact at the wrong time",
+                        config.context
+                    )),
+                    None => Some("Ollama's launchd job does not set OLLAMA_CONTEXT_LENGTH".to_owned()),
+                },
+            );
+        }
+    }
+    let url = &config.url;
+    check(
+        "Ollama from here".to_owned(),
+        (!agents::answers(url)?)
+            .then(|| format!("{url} does not answer. Is Tailscale on, and does OLLAMA_HOST allow it?")),
+    );
+    for program in ["claude", "codex"] {
+        let path = env::var_os("PATH").unwrap_or_default();
+        let found = env::split_paths(&path).any(|folder| folder.join(program).is_file());
+        check(program.to_owned(), (!found).then(|| "not installed on this computer".to_owned()));
+    }
+    Ok(checks)
+}
