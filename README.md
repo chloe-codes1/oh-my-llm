@@ -1,10 +1,39 @@
-# oh-my-llm
+<p align="center">
+  <img src="docs/images/logo.svg" width="280" alt="Oml, a small purple server with llama ears, between two laptops that use it">
+</p>
 
-Use your Mac as a private LLM server for Claude Code and Codex.
+<h1 align="center">oh-my-llm</h1>
 
-`oml` runs on your laptop. It shows what the server is doing, and starts your coding agents on the server's model instead of a cloud API.
+**Use your Mac as a private LLM server for Claude Code and Codex.** `oml` runs on your laptop. It shows what the server is doing, and starts your coding agents on the server's model instead of a cloud API.
 
-> **Early version.** It works with a server that already runs. It does not set one up yet.
+> **Early version.** It works with a server that already runs. It does not set one up yet, but [the steps are written down](docs/server-setup.md).
+
+![oml status: GPU, memory, services, models and the last requests of the server](docs/images/status.png)
+
+<sub>Made-up data.</sub>
+
+## Quick start
+
+You need a Mac that runs Ollama ([how to set it up](docs/server-setup.md)), and a laptop with [Rust](https://rustup.rs) and Claude Code or Codex. On the laptop:
+
+```sh
+cargo install --locked --git https://github.com/chloe-codes1/oh-my-llm
+mkdir -p ~/.config/oh-my-llm
+curl -fsSL --no-clobber https://raw.githubusercontent.com/chloe-codes1/oh-my-llm/main/config.example.toml -o ~/.config/oh-my-llm/config.toml
+```
+
+Fill in your server in `~/.config/oh-my-llm/config.toml`. Then:
+
+```sh
+oml doctor    # checks everything and says how to fix it
+oml claude    # Claude Code on your own model
+```
+
+Or let an agent you already have do it. Paste this into it:
+
+```text
+Set up oh-my-llm for me. Follow https://raw.githubusercontent.com/chloe-codes1/oh-my-llm/main/docs/install-with-an-agent.md
+```
 
 ## Commands
 
@@ -21,30 +50,17 @@ Use your Mac as a private LLM server for Claude Code and Codex.
 
 `oml claude` and `oml codex` pass every argument on: `oml claude "fix the failing test"`, `oml codex exec "explain this repo"`.
 
-## What you need
+## How it works
 
-On the server, a Mac:
-
-- [Ollama](https://ollama.com) as a launchd daemon that sets `OLLAMA_CONTEXT_LENGTH` and writes its log to a file
-- Remote Login (SSH) with your key
-
-On your laptop:
-
-- SSH hosts for the server in `~/.ssh/config`
-- Claude Code or Codex
-
-To use it away from home, put both on [Tailscale](https://tailscale.com). **Ollama has no login.** Anyone who can reach its port can use it, so never open that port to the internet.
-
-## Install
-
-```sh
-git clone https://github.com/chloe-codes1/oh-my-llm
-cd oh-my-llm
-cargo install --path .
-mkdir -p ~/.config/oh-my-llm
-cp config.example.toml ~/.config/oh-my-llm/config.toml   # then fill in your server
-oml doctor
+```text
+laptop                                  server, a Mac
+  oml status, logs, free  ── SSH ─────▶   launchd, Ollama
+  oml claude, oml codex   ── HTTP ────▶   Ollama ── model on the GPU
 ```
+
+Nothing of `oml` is installed on the server. At home it uses your network. Away from home, put both on [Tailscale](https://tailscale.com).
+
+**Ollama has no login.** Anyone who can reach its port can use it, so never open that port to the internet. See [Security](SECURITY.md).
 
 ## For scripts and agents
 
@@ -61,10 +77,20 @@ Your own settings cannot send these prompts to another provider: the server's ad
 
 It changes no settings in `~/.claude` or `~/.codex`. Plain `claude` and `codex` work as before.
 
-## Tested on
+## Documentation
 
-One Mac Studio (M1 Max, 32 GB) with Ollama 0.40. Reports from other Macs are welcome.
+- [Set up the server](docs/server-setup.md)
+- [Install with an agent](docs/install-with-an-agent.md)
+- [Configuration](docs/configuration.md)
+- [Troubleshooting](docs/troubleshooting.md)
+- [Contributing](CONTRIBUTING.md), [Security](SECURITY.md), [Changelog](CHANGELOG.md)
+
+## Status
+
+Early. Tested on one Mac Studio (M1 Max, 32 GB) with Ollama 0.40. [Reports from other Macs](CONTRIBUTING.md) are welcome.
+
+A sibling of [oh-my-tuios](https://github.com/chloe-codes1/oh-my-tuios).
 
 ## License
 
-[MIT](LICENSE). Not affiliated with Apple, Anthropic, OpenAI or Ollama.
+[MIT](LICENSE). Not affiliated with Apple, Anthropic, OpenAI, Ollama or Tailscale.
