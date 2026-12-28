@@ -19,14 +19,14 @@ use anyhow::{Result, ensure};
 use clap::{Args, Parser, Subcommand};
 
 use crate::{
-    config::{Config, OLLAMA},
+    config::{Config, OLLAMA, UnknownService},
     ssh::{Server, Unreachable},
     view::Paint,
 };
 
 const REFRESH: Duration = Duration::from_secs(3);
 const FAILED: u8 = 1;
-const WRONG_CONFIG: u8 = 2;
+const WRONG_INPUT: u8 = 2;
 const UNREACHABLE: u8 = 3;
 
 /// Watch and use an LLM server that runs on your own Mac
@@ -106,14 +106,20 @@ fn main() -> ExitCode {
         Ok(config) => config,
         Err(error) => {
             eprintln!("oml: {error:#}");
-            return WRONG_CONFIG.into();
+            return WRONG_INPUT.into();
         }
     };
     match run(command, &config) {
         Ok(code) => code,
         Err(error) => {
             eprintln!("oml: {error:#}");
-            if error.is::<Unreachable>() { UNREACHABLE.into() } else { FAILED.into() }
+            if error.is::<Unreachable>() {
+                UNREACHABLE.into()
+            } else if error.is::<UnknownService>() {
+                WRONG_INPUT.into()
+            } else {
+                FAILED.into()
+            }
         }
     }
 }
@@ -136,9 +142,13 @@ fn run(command: Command, config: &Config) -> Result<ExitCode> {
             ensure!(!path.trim().is_empty(), "launchd has no log file for {service}");
             server.hand_over(&format!("tail -n 30 -F '{}'", path.trim().replace('\'', r"'\''")))?;
         }
-        Command::Free(change) if change.dry_run => print(FREE.trim_end())?,
-        Command::Free(_) => {
-            let stopped = server.run(FREE)?;
+        Command::Free(change) => {
+            let free = format!("{}{FREE}", status::ollama_host_script(config.service(OLLAMA)?));
+            if change.dry_run {
+                print(free.trim_end())?;
+                return Ok(ExitCode::SUCCESS);
+            }
+            let stopped = server.run(&free)?;
             let models: Vec<&str> = stopped.lines().collect();
             print(&if models.is_empty() {
                 "No model was loaded.".to_owned()

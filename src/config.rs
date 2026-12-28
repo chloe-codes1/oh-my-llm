@@ -61,8 +61,8 @@ impl TryFrom<String> for Url {
     type Error = String;
 
     fn try_from(text: String) -> Result<Self, String> {
-        let web = text.starts_with("http://") || text.starts_with("https://");
-        if !web || text.contains(char::is_whitespace) {
+        let address = text.strip_prefix("http://").or_else(|| text.strip_prefix("https://")).unwrap_or_default();
+        if address.is_empty() || address.starts_with(['/', ':']) || address.contains(char::is_whitespace) {
             return Err(format!("{text:?} is not an http:// or https:// address"));
         }
         Ok(Self(text.trim_end_matches('/').to_owned()))
@@ -88,14 +88,26 @@ impl Config {
     }
 
     /// The launchd label of a service.
-    pub(crate) fn service(&self, name: &str) -> Result<&Name> {
-        let known = || self.services.keys().map(Name::as_str).collect::<Vec<_>>().join(", ");
-        self.services
-            .iter()
-            .find_map(|(key, label)| (key.as_str() == name).then_some(label))
-            .with_context(|| format!("there is no service {name:?} in [services]. Known: {}", known()))
+    pub(crate) fn service(&self, name: &str) -> Result<&Name, UnknownService> {
+        self.services.iter().find_map(|(key, label)| (key.as_str() == name).then_some(label)).ok_or_else(|| {
+            UnknownService { name: name.to_owned(), known: self.services.keys().map(Name::to_string).collect() }
+        })
     }
 }
+
+#[derive(Debug)]
+pub(crate) struct UnknownService {
+    name: String,
+    known: Vec<String>,
+}
+
+impl fmt::Display for UnknownService {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(out, "there is no service {:?} in [services]. Known: {}", self.name, self.known.join(", "))
+    }
+}
+
+impl std::error::Error for UnknownService {}
 
 fn path() -> Result<PathBuf> {
     if let Some(path) = env::var_os("OML_CONFIG") {

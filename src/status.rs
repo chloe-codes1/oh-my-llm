@@ -24,7 +24,7 @@ pub(crate) struct Status {
     pub(crate) disk_total_bytes: Option<u64>,
     pub(crate) services: Vec<Service>,
     pub(crate) models: Option<Vec<Model>>,
-    pub(crate) recent_requests: Vec<Request>,
+    pub(crate) recent_requests: Option<Vec<Request>>,
     /// What Ollama was started with, from its launchd job.
     pub(crate) context: Option<u64>,
 }
@@ -82,8 +82,8 @@ echo "@swap"; sysctl -n vm.swapusage
 echo "@limit"; sysctl -n iogpu.wired_limit_mb
 echo "@disk"; df -k /System/Volumes/Data | tail -1
 echo "@gpu"; ioreg -r -d 1 -w 0 -c IOAccelerator | grep -oE '"(Device Utilization %|In use system memory)"=[0-9]+'
-echo "@ps"; curl -s -m 4 http://127.0.0.1:11434/api/ps; echo
-echo "@tags"; curl -s -m 4 http://127.0.0.1:11434/api/tags; echo
+echo "@ps"; curl -s -m 4 "http://$OLLAMA_HOST/api/ps"; echo
+echo "@tags"; curl -s -m 4 "http://$OLLAMA_HOST/api/tags"; echo
 "#;
 
 /// Reads the path from launchd, so that the job file stays the only place that names it.
@@ -91,16 +91,33 @@ pub(crate) fn log_path_script(label: &Name) -> String {
     format!("launchctl print system/{label} | sed -n 's/^[[:space:]]*stdout path = //p' | head -1")
 }
 
+/// Sets `OLLAMA_HOST` to the address that Ollama's job listens on, always with a port.
+/// It may be another port, or only the Tailscale address.
+pub(crate) fn ollama_host_script(label: &Name) -> String {
+    format!(
+        r#"OLLAMA_HOST=$(launchctl print system/{label} | sed -n 's/^[[:space:]]*OLLAMA_HOST => //p' | head -1)
+OLLAMA_HOST=${{OLLAMA_HOST#http://}}; OLLAMA_HOST=${{OLLAMA_HOST%/}}
+case "$OLLAMA_HOST" in
+  "") OLLAMA_HOST=127.0.0.1:11434 ;;
+  :*) OLLAMA_HOST=127.0.0.1$OLLAMA_HOST ;;
+  *:*) ;;
+  *) OLLAMA_HOST=$OLLAMA_HOST:11434 ;;
+esac
+export OLLAMA_HOST
+"#
+    )
+}
+
 fn script(config: &Config) -> Result<String> {
-    let mut script = COLLECT.to_owned();
+    let ollama = config.service(OLLAMA)?;
+    let mut script = format!("{}{COLLECT}", ollama_host_script(ollama));
     for (name, label) in &config.services {
         writeln!(script, "echo '@service {name}'; launchctl print system/{label} 2>/dev/null | grep -m1 'state ='")?;
     }
-    let ollama = config.service(OLLAMA)?;
     writeln!(script, "echo '@context'; launchctl print system/{ollama} | grep -m1 'OLLAMA_CONTEXT_LENGTH =>'")?;
-    writeln!(script, "echo '@log'; log=$({})", log_path_script(ollama))?;
+    writeln!(script, "log=$({})", log_path_script(ollama))?;
     script.push_str(
-        r#"[ -f "$log" ] && grep -aE '\[GIN\].*POST +"/(v1|api)/(messages|responses|chat)' "$log" | tail -6"#,
+        r#"[ -r "$log" ] && echo "@log" && grep -aE '\[GIN\].*POST +"/(v1|api)/(messages|responses|chat)' "$log" | tail -6"#,
     );
     script.push_str("\nexit 0\n");
     Ok(script)
@@ -119,7 +136,8 @@ fn parse(output: &str) -> Status {
             lines.push(line.trim());
         }
     }
-    let lines = |name: &str| sections.iter().find(|(key, _)| *key == name).map_or(&[][..], |(_, lines)| lines);
+    let section = |name: &str| sections.iter().find(|(key, _)| *key == name).map(|(_, lines)| lines.as_slice());
+    let lines = |name: &str| section(name).unwrap_or_default();
     let first = |name: &str| lines(name).first().copied().filter(|line| !line.is_empty());
     let gpu = |name: &str| lines("gpu").iter().find_map(|line| number(line.split_once(name)?.1));
     let disk = |column: usize| first("disk")?.split_whitespace().nth(column)?.parse::<u64>().ok().map(|kib| kib * 1024);
@@ -143,7 +161,7 @@ fn parse(output: &str) -> Status {
             .filter_map(|(name, lines)| Some(service(name.strip_prefix("service ")?, lines)))
             .collect(),
         models: models(&lines("tags").concat(), &lines("ps").concat()),
-        recent_requests: lines("log").iter().filter_map(|line| request(line)).collect(),
+        recent_requests: section("log").map(|lines| lines.iter().filter_map(|line| request(line)).collect()),
         context: first("context").and_then(|line| number(line.split_once("=> ")?.1)),
     }
 }

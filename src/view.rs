@@ -78,9 +78,12 @@ fn gigabytes(bytes: u64) -> String {
     format!("{}.{}", tenths / 10, tenths % 10)
 }
 
-/// The hour and minute of `2026-01-02T03:04:05Z`.
-fn minute(time: &str) -> &str {
-    time.get(11..16).unwrap_or(time)
+/// Ollama writes a date some 290 years away for a model that it never unloads.
+fn stay(expires_at: &str) -> String {
+    match (expires_at.get(..4), expires_at.get(11..16)) {
+        (Some(year), Some(minute)) if year < "2200" => format!("stays until {minute}"),
+        _ => "stays loaded".to_owned(),
+    }
 }
 
 pub(crate) fn status(status: &Status, paint: Paint) -> String {
@@ -133,11 +136,11 @@ pub(crate) fn status(status: &Status, paint: Paint) -> String {
             let name = pad(&model.name, 26);
             match &model.loaded {
                 Some(loaded) => format!(
-                    "  {} {name}{} GB in memory, {}K context, stays until {}",
+                    "  {} {name}{} GB in memory, {}K context, {}",
                     paint.ink(Ink::Green, "●"),
                     gigabytes(loaded.memory_bytes),
                     loaded.context / 1024,
-                    minute(&loaded.expires_at)
+                    stay(&loaded.expires_at)
                 ),
                 None => {
                     let disk = paint.note(&format!("{} GB on disk", gigabytes(model.disk_bytes)));
@@ -148,10 +151,12 @@ pub(crate) fn status(status: &Status, paint: Paint) -> String {
     }
 
     out.extend([String::new(), title("Recent requests")]);
-    if status.recent_requests.is_empty() {
-        out.push("  none".to_owned());
+    match &status.recent_requests {
+        None => out.push(format!("  {UNKNOWN}")),
+        Some(requests) if requests.is_empty() => out.push("  none".to_owned()),
+        Some(_) => {}
     }
-    for request in &status.recent_requests {
+    for request in status.recent_requests.iter().flatten() {
         let client = match request.client {
             Client::ClaudeCode => "Claude Code",
             Client::Codex => "Codex",

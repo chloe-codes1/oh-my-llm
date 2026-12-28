@@ -50,14 +50,16 @@ oml doctor
 
 - `oml status --json` and `oml doctor --json` print JSON. A value that could not be read is `null`, never zero.
 - `oml free --dry-run` and `oml restart SERVICE --dry-run` print what would run on the server, and do nothing.
-- Exit codes: `0` fine, `1` failed, `2` wrong usage or config, `3` server unreachable.
+- Exit codes: `0` fine, `1` failed, `2` wrong usage or config, `3` server unreachable. `oml doctor` exits with `1` when any check fails.
 - `oml` never asks for a password or token and never stores one. `oml restart` hands your terminal to `sudo` on the server.
 
 ## What `oml claude` changes
 
 A home server reads a prompt far more slowly than a cloud API, so `oml claude` starts with a smaller one: six tools, no MCP servers, no auto memory, and a shorter list of skills. It also tells Claude Code the real context size, so that long sessions are compacted in time.
 
-It changes nothing in `~/.claude` or `~/.codex`. Plain `claude` and `codex` work as before.
+Your own settings cannot send these prompts to another provider: the server's address wins over the environment and your Claude Code settings files. Only settings that your organization manages, or a `--settings` you pass yourself, can change that.
+
+It changes no settings in `~/.claude` or `~/.codex`. Plain `claude` and `codex` work as before.
 
 ## Tested on
 

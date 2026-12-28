@@ -124,6 +124,7 @@ fn status_draws_the_same_facts_for_people() {
         "notes         not installed",
         "23.1 GB in memory, 64K context, stays until 03:34",
         "18.6 GB on disk",
+        "Disk        █████████████████░░░░░░░░░░░  0.4 GB free",
         "03:04:07  Codex",
     ] {
         assert!(shown.contains(fact), "{fact:?} is missing from\n{shown}");
@@ -146,10 +147,81 @@ fn what_cannot_be_read_is_unknown_and_not_zero() {
 }
 
 #[test]
+fn a_log_that_cannot_be_read_is_not_an_empty_log() {
+    let home = server();
+    let log = home.path.join("ollama.log");
+    fs::write(&log, "").unwrap();
+    assert_eq!(json(&home.run(&["status", "--json"]))["recent_requests"], json!([]));
+    fs::remove_file(&log).unwrap();
+    assert!(json(&home.run(&["status", "--json"]))["recent_requests"].is_null());
+    assert!(succeed(&home.run(&["status"])).ends_with("Recent requests\n  unknown"));
+}
+
+#[test]
+fn ollama_is_asked_at_the_address_its_job_listens_on() {
+    for (listens, asked) in [
+        ("100.64.0.7:12345", "100.64.0.7:12345"),
+        ("0.0.0.0", "0.0.0.0:11434"),
+        (":12345", "127.0.0.1:12345"),
+        ("http://127.0.0.1:12345/", "127.0.0.1:12345"),
+    ] {
+        let home = server();
+        home.tool("launchctl", &format!("printf '\\tstate = running\\n\\t\\tOLLAMA_HOST => {listens}\\n'"));
+        home.tool("curl", &format!("case \"$*\" in *http://{asked}/api/ps) echo '{RUNNING}' ;; *http://{asked}/api/tags) echo '{TAGS}' ;; *) exit 7 ;; esac"));
+        assert!(json(&home.run(&["status", "--json"]))["models"].is_array(), "{listens}: {}", home.calls());
+        home.tool("ollama", "echo \"at $OLLAMA_HOST\" >&2; exit 1");
+        assert!(text(&home.run(&["free"])).contains(&format!("at {asked}")), "{listens}");
+    }
+}
+
+#[test]
+fn a_model_that_never_expires_shows_no_time() {
+    let home = server();
+    let forever = RUNNING.replace("2026-01-02", "2319-04-09");
+    home.tool("curl", &format!("case \"$*\" in *api/ps) echo '{forever}' ;; *api/tags) echo '{TAGS}' ;; esac"));
+    let shown = succeed(&home.run(&["status"]));
+    assert!(shown.contains("64K context, stays loaded"), "{shown}");
+}
+
+#[test]
 fn the_next_host_is_tried_when_the_first_does_not_answer() {
     let home = server();
     home.tool("ssh", r#"case "$*" in *" at-home "*) exit 255 ;; esac; exec sh -s"#);
     assert_eq!(json(&home.run(&["status", "--json"]))["gpu_percent"], 42);
+}
+
+#[test]
+fn logs_and_restart_go_to_the_host_that_answered() {
+    let home = server();
+    home.tool("ssh", r#"case "$*" in *" at-home "*) exit 255 ;; *"-t --"*) exit 0 ;; esac; exec sh -s"#);
+    succeed(&home.run(&["logs"]));
+    succeed(&home.run(&["restart", "ollama"]));
+    assert!(home.calls().contains("ssh -t -- away tail"), "{}", home.calls());
+    assert!(home.calls().contains("ssh -t -- away sudo"), "{}", home.calls());
+}
+
+#[test]
+fn ssh_never_waits_for_a_password_while_reading() {
+    let home = server();
+    succeed(&home.run(&["status"]));
+    assert!(home.calls().contains("BatchMode=yes"), "{}", home.calls());
+}
+
+#[test]
+fn a_reader_that_leaves_early_is_not_an_error() {
+    let home = server();
+    let mut status = home.oml().arg("status").stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    drop(status.stdout.take());
+    let output = status.wait_with_output().unwrap();
+    assert!(output.status.success(), "{}", text(&output));
+}
+
+#[test]
+fn a_gpu_without_a_limit_shows_only_what_is_in_use() {
+    let home = server();
+    home.tool("sysctl", "echo 0");
+    assert!(json(&home.run(&["status", "--json"]))["gpu_memory_limit_bytes"].is_null());
+    assert!(succeed(&home.run(&["status"])).contains("  21.7 GB\n"));
 }
 
 #[test]
@@ -207,6 +279,8 @@ fn free_says_when_nothing_was_loaded_and_when_ollama_is_down() {
     let output = home.run(&["free"]);
     assert_eq!(output.status.code(), Some(1));
     assert!(text(&output).contains("could not connect to ollama"), "{}", text(&output));
+    home.tool("ollama", "[ \"$1\" = ps ] && printf 'NAME ID\\nsmall-model:latest abc\\n'");
+    assert_eq!(home.run(&["free"]).status.code(), Some(1), "a model that does not stop is not reported as unloaded");
 }
 
 #[test]
@@ -224,7 +298,8 @@ fn restart_uses_the_label_and_leaves_the_password_to_sudo() {
 fn restart_refuses_a_service_that_is_not_there() {
     let home = server();
     assert_eq!(home.run(&["restart", "notes"]).status.code(), Some(1));
-    assert_eq!(home.run(&["restart", "nope"]).status.code(), Some(1));
+    assert_eq!(home.run(&["restart", "nope"]).status.code(), Some(2));
+    assert_eq!(home.run(&["logs", "nope"]).status.code(), Some(2));
     assert!(!home.calls().contains("sudo"), "{}", home.calls());
 }
 
@@ -255,11 +330,23 @@ fn claude_gets_the_server_and_the_prompt_after_another_option() {
         "ANTHROPIC_DEFAULT_HAIKU_MODEL=small-model",
         "CLAUDE_CODE_SUBAGENT_MODEL=small-model",
         "CLAUDE_CODE_MAX_CONTEXT_TOKENS=65536",
+        "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1",
         "SLASH_COMMAND_TOOL_CHAR_BUDGET=5000",
     ] {
         assert!(shown.lines().any(|shown| shown == line), "{line:?} is missing from\n{shown}");
     }
     assert!(shown.ends_with("<--strict-mcp-config>\n<fix the bug>\n<-p>\n<--help>"), "{shown}");
+}
+
+#[test]
+fn claude_settings_that_name_another_provider_are_overruled() {
+    let shown = succeed(&server().run(&["claude"]));
+    let settings = shown.lines().skip_while(|line| *line != "<--settings>").nth(1).expect("--settings is passed");
+    let settings: serde_json::Value = serde_json::from_str(&settings[1..settings.len() - 1]).unwrap();
+    assert_eq!(settings["env"]["ANTHROPIC_BASE_URL"], "http://llm.example:11434");
+    for provider in ["BEDROCK", "VERTEX", "FOUNDRY", "MANTLE", "ANTHROPIC_AWS", "ANTHROPIC_GOOGLE_CLOUD"] {
+        assert_eq!(settings["env"][format!("CLAUDE_CODE_USE_{provider}")], "", "{provider}");
+    }
 }
 
 #[test]
@@ -307,6 +394,14 @@ fn doctor_passes_a_healthy_setup_and_names_each_problem() {
         .map(|check| check["name"].as_str().unwrap())
         .collect();
     assert_eq!(failed, ["service chat", "service notes", "model missing", "context length"]);
+
+    configure(&home, &healthy);
+    home.tool("curl", "exit 7");
+    fs::remove_file(home.tools().join("codex")).unwrap();
+    let shown = text(&home.run(&["doctor"]));
+    for problem in ["FAIL  Ollama from here", "FAIL  codex", "ok    claude"] {
+        assert!(shown.contains(problem), "{problem:?} is missing from\n{shown}");
+    }
 }
 
 #[test]
@@ -316,7 +411,11 @@ fn a_wrong_config_is_refused_before_anything_runs() {
         ("local.chat", "x; rm -rf ~"),
         ("at-home", "-oProxyCommand=evil"),
         ("http://", "file://"),
+        ("http://llm.example:11434/", "http://"),
+        ("http://llm.example:11434/", "http://:11434"),
+        ("at-home", "-v"),
         ("context", "contxt"),
+        ("context", "typo = 1\ncontext"),
         ("ollama =", "llm ="),
         (r#"["at-home", "away"]"#, "[]"),
     ] {

@@ -1,6 +1,7 @@
 //! Starts coding agents on the server's model.
 
 use std::{
+    collections::BTreeMap,
     env,
     ffi::OsString,
     os::unix::process::CommandExt,
@@ -31,34 +32,54 @@ fn check(url: &Url) -> Result<()> {
     Ok(())
 }
 
-/// Returns only when Claude Code cannot be started.
-pub(crate) fn claude(config: &Config, arguments: &[OsString]) -> Result<()> {
-    check(&config.url)?;
-    let model = config.model.as_str();
-    let mut command = Command::new("claude");
-    command
-        .env("ANTHROPIC_BASE_URL", config.url.to_string())
+/// Everything that decides which server and model Claude Code talks to.
+fn claude_variables(config: &Config) -> BTreeMap<&'static str, String> {
+    let mut variables = BTreeMap::from([
+        ("ANTHROPIC_BASE_URL", config.url.to_string()),
         // Ollama ignores the token, but Claude Code asks for a login without one.
-        .env("ANTHROPIC_AUTH_TOKEN", "ollama")
-        .env("ANTHROPIC_API_KEY", "")
-        .env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
+        ("ANTHROPIC_AUTH_TOKEN", "ollama".to_owned()),
+        ("ANTHROPIC_API_KEY", String::new()),
         // Claude Code assumes 1M tokens for a model it does not know, and would compact too late.
-        .env("CLAUDE_CODE_MAX_CONTEXT_TOKENS", config.context.to_string());
+        ("CLAUDE_CODE_MAX_CONTEXT_TOKENS", config.context.to_string()),
+    ]);
     // Claude Code also calls smaller models in the background. Only one model fits on the server.
     for name in [
+        "ANTHROPIC_DEFAULT_FABLE_MODEL",
         "ANTHROPIC_DEFAULT_OPUS_MODEL",
         "ANTHROPIC_DEFAULT_SONNET_MODEL",
         "ANTHROPIC_DEFAULT_HAIKU_MODEL",
         "CLAUDE_CODE_SUBAGENT_MODEL",
     ] {
-        command.env(name, model);
+        variables.insert(name, config.model.to_string());
     }
+    // Any of these makes Claude Code ignore ANTHROPIC_BASE_URL and send prompts to a cloud.
+    for name in [
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CODE_USE_FOUNDRY",
+        "CLAUDE_CODE_USE_MANTLE",
+        "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+        "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+    ] {
+        variables.insert(name, String::new());
+    }
+    variables
+}
+
+/// Returns only when Claude Code cannot be started.
+pub(crate) fn claude(config: &Config, arguments: &[OsString]) -> Result<()> {
+    check(&config.url)?;
+    let variables = claude_variables(config);
+    // The "env" of the user's settings files wins over the environment, and --settings wins over those.
+    let settings = serde_json::json!({ "env": variables }).to_string();
+    let mut command = Command::new("claude");
+    command.envs(&variables).env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1");
     if env::var_os("SLASH_COMMAND_TOOL_CHAR_BUDGET").is_none() {
         command.env("SLASH_COMMAND_TOOL_CHAR_BUDGET", SKILL_LIST_LETTERS);
     }
     // --tools takes every word after it, so another option must stand between it and the prompt.
     command
-        .args(["--model", model, "--tools", CLAUDE_TOOLS])
+        .args(["--model", config.model.as_str(), "--tools", CLAUDE_TOOLS, "--settings", &settings])
         .args(["--exclude-dynamic-system-prompt-sections", "--strict-mcp-config"])
         .args(arguments);
     Err(command.exec()).context("could not run claude")
