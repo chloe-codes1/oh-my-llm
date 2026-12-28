@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-36 0 392 240" role="img" aria-labelledby="title">
+  <title id="title">Oml, a small server with llama ears, and two laptops that use it</title>
+  <path d="M248 184q14 0 14 14v14" fill="none" stroke="#ced4da" stroke-width="5" stroke-linecap="round" stroke-dasharray="1 10"/>
+  <path d="M72 184q-14 0-14 14v14" fill="none" stroke="#ced4da" stroke-width="5" stroke-linecap="round" stroke-dasharray="1 10"/>
+  <rect x="-22" y="168" width="68" height="52" rx="14" fill="#ffa94d"/>
+  <rect x="-32" y="216" width="88" height="14" rx="7" fill="#e8590c"/>
+  <rect x="274" y="168" width="68" height="52" rx="14" fill="#4dabf7"/>
+  <rect x="264" y="216" width="88" height="14" rx="7" fill="#1971c2"/>
+  <g fill="#1e2127"><rect x="-14" y="176" width="52" height="36" rx="9"/><rect x="282" y="176" width="52" height="36" rx="9"/></g>
+  <path d="M-3 187l9 7-9 7" fill="none" stroke="#f8f9fa" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="17" y="187" width="7" height="14" rx="3" fill="#f8f9fa"/>
+  <path d="M291 197q5-9 10 0M315 197q5-9 10 0" fill="none" stroke="#f8f9fa" stroke-width="5" stroke-linecap="round"/>
+  <g fill="#6741d9">
+    <rect x="104" y="196" width="24" height="36" rx="12"/>
+    <rect x="192" y="196" width="24" height="36" rx="12"/>
+  </g>
+  <g stroke-linecap="round">
+    <path d="M112 72L100 28M208 72l12-44" stroke="#9775fa" stroke-width="34"/>
+    <path d="M111 64l-9-32M209 64l9-32" stroke="#ffc9c9" stroke-width="13"/>
+  </g>
+  <rect x="72" y="56" width="176" height="156" rx="44" fill="#9775fa"/>
+  <path d="M124 64a17 17 0 0 1 12-29 25 25 0 0 1 48 0 17 17 0 0 1 12 29 17 17 0 0 1-24 7 17 17 0 0 1-24 0 17 17 0 0 1-24-7z" fill="#fff3bf"/>
+  <rect x="88" y="82" width="144" height="92" rx="28" fill="#1e2127"/>
+  <g fill="#f8f9fa"><rect x="117" y="104" width="16" height="32" rx="8"/><rect x="187" y="104" width="16" height="32" rx="8"/></g>
+  <path d="M146 138q7 9 14 0q7 9 14 0" fill="none" stroke="#f8f9fa" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <g fill="#ff8787"><circle cx="107" cy="146" r="7"/><circle cx="213" cy="146" r="7"/></g>
+  <g stroke-linecap="round" stroke="#6741d9" stroke-width="6"><path d="M112 194h42"/></g>
+  <circle cx="206" cy="194" r="6" fill="#69db7c"/>
+</svg>
