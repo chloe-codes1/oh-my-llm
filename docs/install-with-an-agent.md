@@ -4,7 +4,7 @@ This page is for a coding agent that sets up `oml` for someone, on their laptop.
 
 ## Before you change anything
 
-1. Check what is there: `command -v cargo oml claude codex ssh`, and whether `~/.config/oh-my-llm/config.toml` exists. Never overwrite that file.
+1. Check what is there: `command -v brew cargo oml claude codex ssh`, and whether `~/.config/oh-my-llm/config.toml` exists. Never overwrite that file.
 2. Ask the person, in one message:
    - What are the SSH hosts of the server, at home and away?
    - What is Ollama's address, and which model should agents use?
@@ -15,10 +15,10 @@ This page is for a coding agent that sets up `oml` for someone, on their laptop.
 After the person agrees:
 
 ```sh
-cargo install --locked --git https://github.com/chloe-codes1/oh-my-llm
+brew install chloe-codes1/tap/oml
 ```
 
-Without `cargo`, ask before you install Rust. Then write the config, following [Configuration](configuration.md). To find the values on the server, only read:
+Without Homebrew but with Rust: `cargo install --locked --git https://github.com/chloe-codes1/oh-my-llm`. With neither, ask the person which one to install. Then write the config, following [Configuration](configuration.md). To find the values on the server, only read:
 
 ```sh
 ssh HOST 'launchctl print system/LABEL | grep -E "state|OLLAMA_"'

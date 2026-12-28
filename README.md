@@ -14,13 +14,15 @@
 
 ## Quick start
 
-You need a Mac that runs Ollama ([how to set it up](docs/server-setup.md)), and a laptop with [Rust](https://rustup.rs) and Claude Code or Codex. On the laptop:
+You need a Mac that runs Ollama ([how to set it up](docs/server-setup.md)), and a laptop with [Homebrew](https://brew.sh) and Claude Code or Codex. On the laptop:
 
 ```sh
-cargo install --locked --git https://github.com/chloe-codes1/oh-my-llm
+brew install chloe-codes1/tap/oml
 mkdir -p ~/.config/oh-my-llm
 curl -fsSL --no-clobber https://raw.githubusercontent.com/chloe-codes1/oh-my-llm/main/config.example.toml -o ~/.config/oh-my-llm/config.toml
 ```
+
+With [Rust](https://rustup.rs) instead of Homebrew: `cargo install --locked --git https://github.com/chloe-codes1/oh-my-llm`
 
 Fill in your server in `~/.config/oh-my-llm/config.toml`. Then:
 
