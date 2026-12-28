@@ -26,14 +26,6 @@ scripts/check-private.sh
 
 It refuses home folder paths and email addresses. To refuse your own words too, such as your server's name, list them one per line in `~/.config/oh-my-llm/private-words`. That file stays on your machine. The commit hook also looks for those words in the name and email that Git is about to write into the commit.
 
-## Screenshot
-
-```sh
-scripts/screenshot.sh
-```
-
-It draws `docs/images/status.png` again from made-up data. It needs [tuios](https://github.com/Gaurav-Gosain/tuios) and JetBrainsMono Nerd Font, uses a temporary home, and contacts no server. Look at the picture before you commit it.
-
 ## Release
 
 1. Set the version in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, and move the entries in `CHANGELOG.md` under it.
