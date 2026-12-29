@@ -36,9 +36,22 @@ impl fmt::Display for Unreachable {
 
 impl std::error::Error for Unreachable {}
 
+#[derive(Debug)]
+pub(crate) struct NoHosts;
+
+impl fmt::Display for NoHosts {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(
+            "this needs SSH to the server, and the config has no ssh hosts. `oml claude` and `oml codex` work without",
+        )
+    }
+}
+
+impl std::error::Error for NoHosts {}
+
 impl<'c> Server<'c> {
-    pub(crate) fn new(hosts: &'c [Name]) -> Self {
-        Self { hosts, current: Cell::new(0) }
+    pub(crate) fn new(hosts: &'c [Name]) -> Result<Self, NoHosts> {
+        if hosts.is_empty() { Err(NoHosts) } else { Ok(Self { hosts, current: Cell::new(0) }) }
     }
 
     /// Runs a shell script on the first host that answers and returns what it printed.

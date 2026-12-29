@@ -23,6 +23,13 @@ chat = "local.chat"
 notes = "local.notes"
 "#;
 
+/// Someone who may use the model but has no account on the server.
+const NO_SSH: &str = r#"
+url = "http://llm.example:11434/"
+model = "small-model"
+context = 65536
+"#;
+
 const TAGS: &str =
     r#"{"models":[{"name":"small-model:latest","size":19569275920},{"name":"other:30b","size":18556700761}]}"#;
 const RUNNING: &str = r#"{"models":[{"name":"small-model:latest","size":23100000000,"context_length":65536,"expires_at":"2026-01-02T03:34:05-08:00"}]}"#;
@@ -405,6 +412,30 @@ fn doctor_passes_a_healthy_setup_and_names_each_problem() {
 }
 
 #[test]
+fn without_ssh_the_agents_and_doctor_still_work() {
+    let home = server();
+    configure(&home, NO_SSH);
+    assert!(succeed(&home.run(&["claude"])).contains("ANTHROPIC_BASE_URL=http://llm.example:11434"));
+    assert!(succeed(&home.run(&["codex"])).contains("http://llm.example:11434/v1/"));
+    let checks = json(&home.run(&["doctor", "--json"]));
+    let names: Vec<&str> = checks.as_array().unwrap().iter().map(|check| check["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Ollama from here", "claude", "codex"]);
+    assert!(!home.calls().contains("ssh"), "{}", home.calls());
+}
+
+#[test]
+fn without_ssh_a_command_for_the_server_says_what_is_missing() {
+    let home = server();
+    configure(&home, NO_SSH);
+    for command in [&["status"][..], &["watch"], &["logs"], &["free"], &["free", "--dry-run"], &["restart", "ollama"]] {
+        let output = home.run(command);
+        assert_eq!(output.status.code(), Some(2), "{command:?}: {}", text(&output));
+        assert!(text(&output).contains("no ssh hosts"), "{command:?}: {}", text(&output));
+    }
+    assert_eq!(home.calls(), "");
+}
+
+#[test]
 fn a_wrong_config_is_refused_before_anything_runs() {
     let home = server();
     for (from, to) in [
@@ -418,6 +449,7 @@ fn a_wrong_config_is_refused_before_anything_runs() {
         ("context", "typo = 1\ncontext"),
         ("ollama =", "llm ="),
         (r#"["at-home", "away"]"#, "[]"),
+        (r#"ssh = ["at-home", "away"]"#, ""),
     ] {
         configure(&home, &CONFIG.replace(from, to));
         let output = home.run(&["status"]);

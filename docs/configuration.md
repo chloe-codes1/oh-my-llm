@@ -10,6 +10,8 @@
 | `context` | `OLLAMA_CONTEXT_LENGTH` on the server. `oml doctor` checks that they match |
 | `[services]` | The names you type and their launchd labels. `ollama` is required |
 
+`ssh` and `[services]` go together. Leave out both to [use the model without SSH](#use-the-model-without-ssh).
+
 An unknown key is an error, so a typing mistake does not pass in silence. Names may contain letters, digits and `._-@:/`.
 
 ## SSH hosts
@@ -27,6 +29,20 @@ Host llm-server-tailscale
 ```
 
 `oml` never waits for a password while it reads, so both need your key. Connect once with plain `ssh` first, to accept the server's host key.
+
+## Use the model without SSH
+
+Someone who may use the model but has no account on the server needs three lines:
+
+```toml
+url = "http://SERVER.TAILNET.ts.net:11434"
+model = "qwen3-coder:30b"
+context = 65536
+```
+
+`oml claude`, `oml codex` and `oml doctor` work. The other commands need SSH and say so. `oml doctor` cannot check the model name and the context size here, so copy both from the owner of the server.
+
+With Tailscale, [share the server](https://tailscale.com/docs/features/sharing) and allow only Ollama's port. Ollama has no login, so they can also delete and download models.
 
 ## More services
 

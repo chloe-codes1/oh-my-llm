@@ -17,13 +17,14 @@ pub(crate) struct Check {
     pub(crate) problem: Option<String>,
 }
 
-pub(crate) fn run(config: &Config, server: &Server<'_>) -> Result<Vec<Check>> {
+pub(crate) fn run(config: &Config, server: Option<&Server<'_>>) -> Result<Vec<Check>> {
     let mut checks = Vec::new();
     let mut check = |name: String, problem: Option<String>| checks.push(Check { name, problem });
 
-    match status::read(config, server) {
+    match server.map(|server| status::read(config, server)).transpose() {
+        Ok(None) => {}
         Err(error) => check("SSH".to_owned(), Some(format!("{error:#}"))),
-        Ok(status) => {
+        Ok(Some(status)) => {
             check("SSH".to_owned(), None);
             for service in &status.services {
                 let name = &service.name;

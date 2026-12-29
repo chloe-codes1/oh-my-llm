@@ -20,7 +20,7 @@ use clap::{Args, Parser, Subcommand};
 
 use crate::{
     config::{Config, OLLAMA, UnknownService},
-    ssh::{Server, Unreachable},
+    ssh::{NoHosts, Server, Unreachable},
     view::Paint,
 };
 
@@ -115,7 +115,7 @@ fn main() -> ExitCode {
             eprintln!("oml: {error:#}");
             if error.is::<Unreachable>() {
                 UNREACHABLE.into()
-            } else if error.is::<UnknownService>() {
+            } else if error.is::<UnknownService>() || error.is::<NoHosts>() {
                 WRONG_INPUT.into()
             } else {
                 FAILED.into()
@@ -127,8 +127,11 @@ fn main() -> ExitCode {
 fn run(command: Command, config: &Config) -> Result<ExitCode> {
     let server = Server::new(&config.ssh);
     match command {
+        Command::Claude(arguments) => agents::claude(config, &arguments.arguments)?,
+        Command::Codex(arguments) => agents::codex(config, &arguments.arguments)?,
+        Command::Doctor(output) => return doctor(config, server.ok().as_ref(), &output),
         Command::Status(output) => {
-            let status = status::read(config, &server)?;
+            let status = status::read(config, &server?)?;
             let text = if output.json {
                 serde_json::to_string_pretty(&status)?
             } else {
@@ -136,13 +139,15 @@ fn run(command: Command, config: &Config) -> Result<ExitCode> {
             };
             print(&text)?;
         }
-        Command::Watch => watch(config, &server)?,
+        Command::Watch => watch(config, &server?)?,
         Command::Logs { service } => {
+            let server = server?;
             let path = server.run(&status::log_path_script(config.service(&service)?))?;
             ensure!(!path.trim().is_empty(), "launchd has no log file for {service}");
             server.hand_over(&format!("tail -n 30 -F '{}'", path.trim().replace('\'', r"'\''")))?;
         }
         Command::Free(change) => {
+            let server = server?;
             let free = format!("{}{FREE}", status::ollama_host_script(config.service(OLLAMA)?));
             if change.dry_run {
                 print(free.trim_end())?;
@@ -157,6 +162,7 @@ fn run(command: Command, config: &Config) -> Result<ExitCode> {
             })?;
         }
         Command::Restart { service, change } => {
+            let server = server?;
             let label = config.service(&service)?;
             let restart = format!("sudo launchctl kickstart -k system/{label}");
             if change.dry_run {
@@ -166,9 +172,6 @@ fn run(command: Command, config: &Config) -> Result<ExitCode> {
                 server.hand_over(&restart)?;
             }
         }
-        Command::Claude(arguments) => agents::claude(config, &arguments.arguments)?,
-        Command::Codex(arguments) => agents::codex(config, &arguments.arguments)?,
-        Command::Doctor(output) => return doctor(config, &server, &output),
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -185,7 +188,7 @@ fn watch(config: &Config, server: &Server<'_>) -> Result<()> {
     }
 }
 
-fn doctor(config: &Config, server: &Server<'_>, output: &Output) -> Result<ExitCode> {
+fn doctor(config: &Config, server: Option<&Server<'_>>, output: &Output) -> Result<ExitCode> {
     let checks = doctor::run(config, server)?;
     let healthy = checks.iter().all(|check| check.problem.is_none());
     if output.json {

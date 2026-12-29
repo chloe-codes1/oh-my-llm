@@ -8,12 +8,14 @@ pub(crate) const OLLAMA: &str = "ollama";
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Config {
-    /// SSH hosts of the same server, tried in this order.
+    /// SSH hosts of the same server, tried in this order. Empty for someone who only uses the model.
+    #[serde(default)]
     pub(crate) ssh: Vec<Name>,
     pub(crate) url: Url,
     pub(crate) model: Name,
     pub(crate) context: u64,
-    /// The name you type, and the label launchd knows it by.
+    /// The name you type, and the label launchd knows it by. Empty exactly when `ssh` is.
+    #[serde(default)]
     pub(crate) services: BTreeMap<Name, Name>,
 }
 
@@ -82,8 +84,11 @@ impl Config {
             format!("cannot read {}. Copy config.example.toml there and fill in your server", path.display())
         })?;
         let config: Self = toml::from_str(&text).with_context(|| format!("{} is not valid", path.display()))?;
-        ensure!(!config.ssh.is_empty(), "{}: ssh needs at least one host", path.display());
-        config.service(OLLAMA).with_context(|| format!("{} is not valid", path.display()))?;
+        if config.ssh.is_empty() {
+            ensure!(config.services.is_empty(), "{}: [services] needs at least one host in ssh", path.display());
+        } else {
+            config.service(OLLAMA).with_context(|| format!("{} is not valid", path.display()))?;
+        }
         Ok(config)
     }
 
