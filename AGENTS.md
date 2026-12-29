@@ -25,6 +25,6 @@ scripts/check-private.sh
 - Text from the server or the config that reaches a shell goes through `config::Name`, or is quoted.
 - A value that cannot be read is `None`, not zero.
 - Never test against a real server. `tests/cli/home.rs` gives a temporary home with stand-in programs.
-- A behavior change comes with a test that fails without it. Test through the command.
+- A behavior change comes with a test that fails without it. Test through the command. For a fix, `scripts/fails-before.sh origin/main` proves it, and CI runs it too.
+- Work on a branch and open a pull request. Its title is the changelog line. Fill in every part of the template: the goal, what changes, a flowchart of the path that changed, and the evidence. Do not edit `CHANGELOG.md` or the version. Only a person adds the `automerge` label.
 - Comment only a reason that the code cannot show.
-- Commit messages follow [Conventional Commits](https://www.conventionalcommits.org). One commit, one reason.
