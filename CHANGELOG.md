@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1
 
 - `oml claude`, `oml codex` and `oml doctor` work without SSH. Leave `ssh` and `[services]` out of the config.
 
