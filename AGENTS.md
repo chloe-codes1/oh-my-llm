@@ -15,7 +15,7 @@ scripts/check-private.sh
 - `src/ssh.rs` is the only module that runs ssh.
 - `src/status.rs` holds the script that runs on the server and the parser of its answer. `src/view.rs` draws the result.
 - `src/agents.rs` starts Claude Code and Codex. `src/doctor.rs` checks the setup.
-- `src/app.rs` serves `src/app.html` to this computer only. `src/sessions.rs` finds the running agents, whoever started them.
+- `src/app.rs` serves `src/app.html` to this computer only. `src/sessions.rs` finds the running agents, whoever started them. `src/tuios.rs` knows their panes, and is the only module that runs tuios.
 
 ## Rules
 

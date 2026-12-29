@@ -7,31 +7,46 @@
   :root {
     color-scheme: light dark;
     --ground: light-dark(#f4f5f3, #15181a); --card: light-dark(#fff, #1f2427); --edge: light-dark(#dcdfda, #30373b);
-    --text: light-dark(#1c2220, #e6eae7); --soft: light-dark(#5f6a65, #98a39e); --track: light-dark(#e6e9e4, #2c3337);
-    --live: light-dark(#1b7f4b, #5fd08f); --call: light-dark(#a85b00, #f0b254); --bad: light-dark(#b3352b, #ff8b7e);
+    --text: light-dark(#1c2220, #e6eae7); --soft: light-dark(#56615c, #a8b3ae); --track: light-dark(#e6e9e4, #2c3337);
+    --live: light-dark(#166b3f, #5fd08f); --call: light-dark(#8f4c00, #f0b254); --bad: light-dark(#b3352b, #ff8b7e);
   }
   * { box-sizing: border-box; margin: 0 }
   body { font: 14px/1.45 system-ui, sans-serif; background: var(--ground); color: var(--text); min-height: 100vh; padding: 20px 28px 32px }
   h1 { font-size: 14px; color: var(--soft) } h2 { font-size: 16px } h3 { font-size: 12px; font-weight: 600; color: var(--soft); margin: 24px 0 8px }
   .soft { color: var(--soft) } .bad { color: var(--bad) }
+  button { font: inherit; color: inherit; text-align: left; background: none; border: 1px solid var(--edge); cursor: pointer } button:disabled { cursor: default }
+  :focus-visible { outline: 2px solid var(--text); outline-offset: 2px }
+  .go { background: var(--text); color: var(--card); border: 0; border-radius: 6px; padding: 6px 12px; font-weight: 600 } .go:hover { opacity: .85 } .go:active { opacity: .7 }
   header, main { max-width: 1320px; margin: auto } header { margin-bottom: 32px }
   #headline { font-size: 32px; font-weight: 650; line-height: 1.2; letter-spacing: -.01em; margin-top: 4px } #headline.waiting { color: var(--call) }
   #everyone { display: flex; gap: 2px; margin: 16px 0 8px } #everyone i { flex: 1; max-width: 48px; height: 8px; border-radius: 2px; background: var(--track) }
   #everyone .working { background: var(--live) } #everyone .waiting { background: var(--call) }
-  #summary { display: flex; gap: 4px 20px; flex-wrap: wrap } #summary span { display: flex; gap: 6px; align-items: center }
+  #calls { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px } #calls:empty { display: none } #calls .go { background: var(--call); color: var(--card) }
+  #filters { display: flex; gap: 8px; flex-wrap: wrap } #filters button { display: flex; gap: 6px; align-items: center; border-radius: 999px; padding: 4px 12px }
+  #filters button:hover { border-color: var(--soft) } #filters button:disabled { color: var(--soft); border-color: transparent }
+  #filters [aria-pressed=true] { background: var(--text); color: var(--card); border-color: var(--text) }
+  #said { position: fixed; left: 50%; bottom: 24px; translate: -50%; max-width: calc(100vw - 32px); background: var(--text); color: var(--card); border-radius: 8px; padding: 10px 16px } #said:empty { display: none }
   main { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 400px; align-items: start; gap: 72px }
   #lines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; fill: none; overflow: visible }
-  #lines path { stroke: var(--live); stroke-width: 2.5; opacity: .5 }
+  #lines path { stroke: var(--live); stroke-width: 2.5; opacity: .5; transition: stroke-width .15s }
   #lines .working { opacity: 1; stroke-dasharray: 7 6; animation: flow .7s linear infinite }
+  #lines .lit, main:has(#server:hover) #lines path { opacity: 1; stroke-width: 5 }
+  .folder { transition: opacity .15s } main:has([data-line]):has(#server:hover) .folder:not([data-line]) { opacity: .4 }
   @keyframes flow { to { stroke-dashoffset: -13 } }
   @media (prefers-reduced-motion: reduce) { #lines .working { animation: none } }
   .card { position: relative; background: var(--card); border: 1px solid var(--edge); border-radius: 12px; padding: 16px }
-  #folders { display: grid; grid-template-columns: 1fr 1fr; grid-auto-flow: dense; gap: 16px } #folders > * { grid-column: 1 / -1 }
+  #folders { display: grid; grid-template-columns: 1fr 1fr; grid-auto-flow: dense; align-items: start; gap: 16px } #folders > * { grid-column: 1 / -1 }
   #folders > .single { grid-column: auto } #folders > .single[data-line] { grid-column: 2 }
-  .agents { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; margin-top: 12px }
-  .agent { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 0 10px; align-items: baseline; align-content: start; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--edge) }
-  .agent.waiting { border-color: var(--call); background: color-mix(in srgb, var(--call) 14%, transparent) }
-  .agent.working { border-color: var(--live); background: color-mix(in srgb, var(--live) 10%, transparent) }
+  .agents { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); grid-auto-flow: dense; gap: 8px; margin-top: 12px }
+  .agent, .more { --rim: var(--soft) } .agent.waiting, .more.waiting { --rim: var(--call) } .agent.working, .more.working { --rim: var(--live) }
+  .agent { --tint: var(--text); --strength: 0%; display: grid; grid-template-columns: 8px minmax(0, 1fr) 8px; gap: 0 10px; align-items: baseline; align-content: start; padding: 10px 12px; border-radius: 8px; background: color-mix(in srgb, var(--tint) var(--strength), transparent) }
+  .agent:hover { --strength: 7%; border-color: var(--soft) }
+  .agent.waiting { --tint: var(--call); --strength: 14%; border-color: var(--call) } .agent.waiting:hover { --strength: 20% }
+  .agent.working { --tint: var(--live); --strength: 10%; border-color: var(--live) } .agent.working:hover { --strength: 17% }
+  .agent::after { content: ""; grid-area: 1 / 3; width: 6px; height: 6px; border: solid var(--soft); border-width: 0 1.5px 1.5px 0; rotate: 45deg; translate: 0 -3px }
+  .agent[aria-expanded=true] { box-shadow: 0 0 0 1px var(--rim); border-color: var(--rim) } .agent[aria-expanded=true]::after { rotate: 225deg; translate: 0 0 }
+  .more { grid-column: 1 / -1; display: grid; gap: 12px; justify-items: start; border: 1px solid var(--rim); border-radius: 8px; padding: 12px 14px }
+  .more dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px } .more dd { margin: 0; overflow-wrap: anywhere }
   .name { overflow-wrap: anywhere } .waiting .name, .working .name { font-weight: 600 } .detail { grid-column: 2; font-size: 12px }
   .dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--soft); flex: none }
   .working .dot, .running .dot, .loaded .dot { background: var(--live); border-color: var(--live) }
@@ -53,8 +68,9 @@
 <header>
   <h1>oml</h1>
   <p id="headline" role="status">Looking around...</p>
+  <div id="calls"></div>
   <div id="everyone" aria-hidden="true"></div>
-  <p id="summary" class="soft"></p>
+  <div id="filters" role="group" aria-label="Show only these agents"></div>
   <p id="trouble" class="bad" role="status"></p>
 </header>
 <main>
@@ -62,9 +78,10 @@
   <section id="folders" aria-label="Agents on this computer"></section>
   <section id="server" class="card" aria-label="Server"></section>
 </main>
+<p id="said" role="status"></p>
 <script>
   const key = location.hash.slice(1), $ = id => document.getElementById(id)
-  const names = { claude_code: "Claude Code", codex: "Codex", chat: "Chat" }
+  const names = { claude_code: "Claude Code", codex: "Codex", tuios: "tuios", chat: "Chat" }
   const states = { working: "working", waiting: "needs you", idle: "idle", running: "running", stopped: "stopped", not_installed: "not installed" }
   // Text only: a folder can have any name, also one that looks like HTML.
   const el = (tag, cls, ...inside) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...inside); return e }
@@ -137,36 +154,109 @@
     box.replaceChildren(...out)
   }
 
-  function drawAgents(view) {
-    const { value } = view.agents
-    if (!value) return
-    const order = { waiting: 0, working: 1 }, rank = a => order[a.state] ?? 2, groups = new Map()
-    for (const a of [...value.found].sort((a, b) => rank(a) - rank(b) || a.pid - b.pid)) {
-      const folder = a.folder ?? "unknown folder"
-      groups.set(folder, [...groups.get(folder) ?? [], a])
+  const kinds = {
+    waiting: ["waiting for you", a => a.state === "waiting"],
+    working: ["working", a => a.state === "working"],
+    idle: ["idle", a => a.state === "idle"],
+    unknown: ["unknown", a => !a.state],
+    server: ["on your server", a => a.on_server],
+  }
+  let view, open = null, filter = null, shown = "", pressed = 0
+  addEventListener("pointerdown", () => pressed = Date.now(), true)
+  addEventListener("pointerup", () => pressed = 0, true)
+
+  const title = a => a.name ?? names[a.program]
+  // Codex does not write down that it asks for approval. Only tuios hears of it.
+  const says = a => a.program === "codex" && a.state === "working" && !a.pane ? "working or waiting for you" : states[a.state] ?? "unknown"
+  const tail = (path, parts) => path.split("/").slice(-parts).join("/") || path
+
+  function button(id, cls, act, ...inside) {
+    const b = el("button", cls, ...inside)
+    b.id = id; b.type = "button"; b.onclick = act
+    return b
+  }
+  const goTo = (id, a, where = "") => button(id + a.pid, "go", () => go(a), "Go to " + (a.name ? `“${a.name}”` : names[a.program]) + where)
+
+  let quiet
+  function say(text) {
+    $("said").textContent = text
+    clearTimeout(quiet)
+    if (text) quiet = setTimeout(say, 8000, "")
+  }
+  async function go(a) {
+    try {
+      const answer = await fetch("/go/" + a.pid, { method: "POST", headers: { "X-Oml-Key": key } })
+      say(answer.ok ? "tuios now shows " + title(a) + "." : answer.status === 409 ? "Could not go there: " + await answer.text() : title(a) + " is not there any more.")
+    } catch { say("oml app has stopped. Start it again to go on.") }
+  }
+
+  function details(a, tuios) {
+    const started = new Date(a.started)
+    const facts = [
+      ["Folder", a.folder ?? unknown()],
+      ["Model", a.on_server === null ? unknown() : a.on_server ? "on your server" : "not on your server"],
+      ["Started", isNaN(started) || !a.started ? unknown() : started.toLocaleString([], { dateStyle: "medium", timeStyle: "short" })],
+      ...a.pane ? [["tuios session", a.pane.session]] : [],
+      ["Process", a.pid],
+    ]
+    const box = el("div", "more " + (a.state ?? ""), el("dl", "", ...facts.flatMap(([name, value]) => [el("dt", "soft", name), el("dd", "", value)])),
+      a.pane ? goTo("go-", a) : tuios ? el("p", "soft", "It does not run in tuios, so this page cannot go to it.") : "")
+    box.role = "group"; box.ariaLabel = title(a)
+    return box
+  }
+
+  function drawAgents() {
+    const value = view?.agents.value, now = JSON.stringify([value, open, filter])
+    // Drawing between the press and the release of a button would swallow the click. A context menu hides the release, so this ends by itself.
+    if (!value || now === shown || Date.now() - pressed < 5000) return
+    shown = now
+    // The order does not depend on the state, so that nothing moves away under the pointer.
+    const all = [...value.found].sort((a, b) => (a.folder ?? "~").localeCompare(b.folder ?? "~") || a.pid - b.pid)
+    const paths = [...new Set(all.map(a => a.folder ?? ""))]
+    const label = path => {
+      let parts = 1
+      while (parts < path.split("/").length && paths.some(p => p !== path && tail(p, parts) === tail(path, parts))) parts++
+      return path ? tail(path, parts) : "unknown folder"
     }
-    const cards = [...groups].map(([folder, agents]) => {
-      const tiles = agents.map(a => el("div", "agent " + (a.state ?? ""), el("span", "dot"), el("span", "name", a.name ?? names[a.program]),
-        el("span", "detail soft", el("span", "state", states[a.state] ?? "unknown"), a.name ? " · " + names[a.program] : "",
-          a.on_server ? " · your server" : a.on_server === null ? " · model unknown" : "")))
-      const card = el("article", "card folder" + (agents.length === 1 ? " single" : ""), el("h2", "", folder), el("div", "agents", ...tiles)), users = agents.filter(a => a.on_server)
+    const where = a => " in " + label(a.folder ?? "")
+    const some = filter ? all.filter(kinds[filter][1]) : all, tuios = all.some(a => a.pane)
+
+    const cards = paths.filter(path => some.some(a => (a.folder ?? "") === path)).map(path => {
+      const agents = some.filter(a => (a.folder ?? "") === path)
+      const tiles = agents.flatMap(a => {
+        const tile = button("agent-" + a.pid, "agent " + (a.state ?? ""), () => { open = open === a.pid ? null : a.pid; draw() },
+          el("span", "dot"), el("span", "name", title(a)),
+          el("span", "detail soft", el("span", "state", says(a)), a.name ? " · " + names[a.program] : "", a.on_server ? " · your server" : a.on_server === null ? " · model unknown" : ""))
+        tile.ariaExpanded = open === a.pid
+        return open === a.pid ? [tile, details(a, tuios)] : [tile]
+      })
+      const card = el("article", "card folder" + (agents.length === 1 ? " single" : ""), el("h2", "", label(path)), el("div", "agents", ...tiles)), users = agents.filter(a => a.on_server)
       if (users.length) card.dataset.line = users.some(a => a.state === "working") ? "working" : "still"
       return card
     })
     for (const p of value.unreadable) cards.push(el("p", "bad", "Could not read the sessions of " + names[p] + "."))
-    if (!cards.length) cards.push(el("p", "soft", "Start one with oml claude or oml codex."))
-    $("folders").replaceChildren(...cards)
-    const all = value.found, of = state => all.filter(a => a.state === state), [waiting, working, idle] = ["waiting", "working", "idle"].map(of)
-    const agents = n => n + (n === 1 ? " agent" : " agents"), one = waiting.length === 1 && waiting[0]
+    if (!some.length) cards.push(el("p", "soft", filter ? "No agent is " + kinds[filter][0] + " now." : "Start one with oml claude or oml codex."))
+
+    const [waiting, working] = ["waiting", "working"].map(kind => all.filter(kinds[kind][1])), others = all.filter(a => ![...waiting, ...working].includes(a))
+    const agents = n => n + (n === 1 ? " agent" : " agents")
+    const chips = Object.entries(kinds).map(([kind, [text, match]]) => {
+      const n = all.filter(match).length, on = filter === kind
+      if (kind === "unknown" && !n && !on) return ""
+      const chip = button("only-" + kind, n ? kind : "", () => { filter = on ? null : kind; draw() }, kind === "server" ? "" : el("span", "dot"), n + " " + text)
+      chip.ariaPressed = on; chip.disabled = !n && !on
+      return chip
+    })
+
+    const focused = document.activeElement.id
     $("headline").className = waiting.length ? "waiting" : ""
-    $("headline").textContent = one ? (one.name ?? names[one.program]) + (one.folder ? " in " + one.folder : "") + " needs you"
+    $("headline").textContent = waiting.length === 1 ? title(waiting[0]) + where(waiting[0]) + " needs you"
       : waiting.length ? agents(waiting.length) + " need you"
       : working.length ? agents(working.length) + (working.length === 1 ? " is" : " are") + " working" : all.length ? "Nothing needs you" : value.unreadable.length ? "Agents unknown" : "No agent runs here"
-    const others = all.filter(a => ![...waiting, ...working].includes(a))
+    $("calls").replaceChildren(...waiting.filter(a => a.pane).map(a => goTo("call-", a, waiting.length === 1 ? "" : where(a))))
     $("everyone").replaceChildren(...[...waiting, ...working, ...others].map(a => el("i", a.state ?? "")))
-    const count = (cls, n, text) => el("span", cls, el("span", "dot"), n + " " + text), unread = all.length - waiting.length - working.length - idle.length
-    $("summary").replaceChildren(count(waiting.length ? "waiting" : "", waiting.length, "waiting for you"), count(working.length ? "working" : "", working.length, "working"), count("", idle.length, "idle"),
-      unread ? el("span", "", unread + " unknown") : "", el("span", "", all.filter(a => a.on_server).length + " on your server"))
+    $("filters").replaceChildren(...chips)
+    $("folders").replaceChildren(...cards)
+    if (focused) $(focused)?.focus({ preventScroll: true })
   }
 
   let drawn = ""
@@ -183,17 +273,31 @@
     $("lines").replaceChildren(...lines.map(set => svg("path", set)))
   }
 
+  function light(folder) {
+    [...document.querySelectorAll("[data-line]")].forEach((f, i) => $("lines").children[i]?.classList.toggle("lit", f === folder))
+  }
+  $("folders").addEventListener("pointerover", e => light(e.target.closest("[data-line]")))
+  $("folders").addEventListener("pointerleave", () => light(null))
+
+  function draw() { drawAgents(); drawLines() }
+
   let last = ""
   async function refresh() {
+    // Nothing is read for a page that nobody sees.
+    if (document.hidden) return document.addEventListener("visibilitychange", refresh, { once: true })
+    let old = false
     try {
       const answer = await fetch("/state", { headers: { "X-Oml-Key": key } })
       $("trouble").textContent = answer.ok ? "" : "This address is old. Use the one that oml app printed."
       if (answer.ok) {
         const text = await answer.text()
-        if (text !== last) { last = text; const view = JSON.parse(text); remember(view.server); drawServer(view); drawAgents(view); drawLines() }
+        if (text !== last) { last = text; view = JSON.parse(text); remember(view.server); drawServer(view) }
+        draw()
+        old = view.agents.read_at && Date.now() / 1000 - view.agents.read_at > 15
+        if (old) $("trouble").textContent = "The agents were last read at " + time(view.agents.read_at) + "."
       }
     } catch { $("trouble").textContent = "oml app has stopped. Start it again to go on." }
-    setTimeout(refresh, last.includes('"read_at":null') || !last ? 500 : 3000)
+    setTimeout(refresh, old || last.includes('"read_at":null') || !last ? 500 : 3000)
   }
   addEventListener("resize", drawLines)
   refresh()

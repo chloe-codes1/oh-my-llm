@@ -7,6 +7,7 @@ mod doctor;
 mod sessions;
 mod ssh;
 mod status;
+mod tuios;
 mod view;
 
 use std::{
@@ -215,7 +216,8 @@ fn doctor(config: &Config, server: Option<&Server<'_>>, output: &Output) -> Resu
 
 /// Unlike `println!`, does not panic when the reader is gone, as in `oml status | head`.
 fn print(text: &str) -> Result<()> {
-    match writeln!(io::stdout(), "{text}") {
+    // In one piece: a script that reads only the first line of `oml app` must not end it.
+    match io::stdout().write_all(format!("{text}\n").as_bytes()) {
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => std::process::exit(0),
         result => Ok(result?),
     }

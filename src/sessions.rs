@@ -1,7 +1,7 @@
 //! The coding agents that run on this computer, whoever started them.
 
 use std::{
-    fs::File,
+    fs::{self, File},
     io::{BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     process::Command,
@@ -10,26 +10,35 @@ use std::{
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::config::Url;
+use crate::{
+    config::Url,
+    tuios::{self, Pane},
+};
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Sessions {
     found: Vec<Session>,
-    /// Programs whose sessions could not be read. That is not the same as none.
-    unreadable: Vec<Program>,
+    /// What could not be read. That is not the same as finding nothing.
+    unreadable: Vec<Source>,
 }
 
 #[derive(Debug, Serialize)]
 struct Session {
     program: Program,
     pid: u32,
-    /// What tells sessions in one folder apart. Codex has none.
+    /// The names under which tuios can know it. Codex has one more for each helper.
+    #[serde(skip)]
+    ids: Vec<String>,
+    /// What tells sessions in one folder apart.
     name: Option<String>,
-    /// Only the last part of the path.
-    folder: Option<String>,
+    folder: Option<PathBuf>,
+    /// Local time, as ps writes it.
+    started: Option<String>,
     state: Option<State>,
     /// Whether it uses the model of the configured server.
     on_server: Option<bool>,
+    /// Where it runs in tuios.
+    pane: Option<Pane>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -37,6 +46,14 @@ struct Session {
 enum Program {
     ClaudeCode,
     Codex,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Source {
+    ClaudeCode,
+    Codex,
+    Tuios,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -49,19 +66,40 @@ enum State {
 
 pub(crate) fn read(url: &Url) -> Sessions {
     let mut sessions = Sessions { found: Vec::new(), unreadable: Vec::new() };
-    for (program, result) in [(Program::ClaudeCode, claude(url)), (Program::Codex, codex(url))] {
+    for (source, result) in [(Source::ClaudeCode, claude(url)), (Source::Codex, codex(url))] {
         match result {
             Ok(found) => sessions.found.extend(found),
-            Err(_) => sessions.unreadable.push(program),
+            Err(_) => sessions.unreadable.push(source),
+        }
+    }
+    let agents = tuios::agents().unwrap_or_else(|_| {
+        sessions.unreadable.push(Source::Tuios);
+        Vec::new()
+    });
+    for agent in agents {
+        if let Some(session) = sessions.found.iter_mut().find(|session| session.ids.contains(&agent.agent_session_id)) {
+            // Codex does not write down that it asks for approval, but tuios hears of it.
+            if agent.needs_you {
+                session.state = Some(State::Waiting);
+            }
+            session.pane = Some(agent.pane);
         }
     }
     sessions
 }
 
+impl Sessions {
+    pub(crate) fn pane(&self, pid: u32) -> Option<&Pane> {
+        self.found.iter().find(|session| session.pid == pid)?.pane.as_ref()
+    }
+}
+
 fn claude(url: &Url) -> Result<Vec<Session>> {
     #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
     struct Agent {
         pid: u32,
+        session_id: Option<String>,
         cwd: PathBuf,
         name: Option<String>,
         status: Option<String>,
@@ -74,18 +112,24 @@ fn claude(url: &Url) -> Result<Vec<Session>> {
     let agents: Vec<Agent> = serde_json::from_slice(&output.stdout)?;
     // This is how `oml claude` passes the address.
     let mark = format!("\"ANTHROPIC_BASE_URL\":\"{url}\"");
-    let session = |agent: Agent| Session {
-        program: Program::ClaudeCode,
-        pid: agent.pid,
-        name: agent.name,
-        folder: last_part(&agent.cwd),
-        state: match agent.status.as_deref() {
-            Some("busy") => Some(State::Working),
-            Some("waiting") => Some(State::Waiting),
-            Some("idle") => Some(State::Idle),
-            _ => None,
-        },
-        on_server: arguments(agent.pid).map(|arguments| arguments.contains(&mark)),
+    let session = |agent: Agent| {
+        let process = process(agent.pid);
+        Session {
+            program: Program::ClaudeCode,
+            pid: agent.pid,
+            ids: agent.session_id.into_iter().collect(),
+            name: agent.name,
+            folder: Some(agent.cwd),
+            state: match agent.status.as_deref() {
+                Some("busy") => Some(State::Working),
+                Some("waiting") => Some(State::Waiting),
+                Some("idle") => Some(State::Idle),
+                _ => None,
+            },
+            on_server: process.as_ref().map(|process| process.arguments.contains(&mark)),
+            started: process.map(|process| process.started),
+            pane: None,
+        }
     };
     Ok(agents.into_iter().map(session).collect())
 }
@@ -98,12 +142,13 @@ fn codex(url: &Url) -> Result<Vec<Session>> {
     let mut sessions = Vec::new();
     for pid in pids.lines().filter_map(|line| line.parse().ok()) {
         // It ended after pgrep saw it.
-        let Some(arguments) = arguments(pid) else { continue };
+        let Some(Process { started, arguments }) = process(pid) else { continue };
         // These serve an editor or another agent. They are nobody's session.
         if arguments.split_whitespace().any(|word| ["app-server", "mcp-server"].contains(&word)) {
             continue;
         }
         let (folder, files) = open_files(pid)?;
+        let metas: Vec<Meta> = files.iter().filter_map(|file| meta(file).ok()).collect();
         // More than one file means that it runs helpers. It works as long as one of them does.
         let states: Vec<Option<State>> = files.iter().map(|file| last_state(file).ok()).collect();
         let working = states.iter().copied().flatten().find(|state| *state == State::Working);
@@ -111,15 +156,18 @@ fn codex(url: &Url) -> Result<Vec<Session>> {
             Some(true)
         } else {
             // Any other name can be this server too, under a name that the user gave it.
-            files.first().and_then(|file| provider(file).ok()).filter(|name| name == "openai").map(|_| false)
+            metas.first().filter(|meta| meta.model_provider == "openai").map(|_| false)
         };
         sessions.push(Session {
             program: Program::Codex,
             pid,
-            name: None,
-            folder: folder.as_deref().and_then(last_part),
+            name: files.first().and_then(|file| thread_name(file, &metas)),
+            ids: metas.into_iter().map(|meta| meta.id).collect(),
+            folder,
+            started: Some(started),
             state: working.or(states.first().copied().flatten()),
             on_server,
+            pane: None,
         });
     }
     Ok(sessions)
@@ -146,13 +194,21 @@ fn open_files(pid: u32) -> Result<(Option<PathBuf>, Vec<PathBuf>)> {
     Ok((folder, files))
 }
 
-fn last_part(folder: &Path) -> Option<String> {
-    Some(folder.file_name()?.to_string_lossy().into_owned())
+struct Process {
+    started: String,
+    arguments: String,
 }
 
-fn arguments(pid: u32) -> Option<String> {
-    let output = Command::new("ps").args(["-ww", "-o", "args=", "-p", &pid.to_string()]).output().ok()?;
-    output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+fn process(pid: u32) -> Option<Process> {
+    let output = Command::new("ps")
+        .env("LC_ALL", "C")
+        .args(["-ww", "-o", "lstart=", "-o", "args=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    let line = String::from_utf8_lossy(&output.stdout);
+    // In this locale the time always has the same width: "Mon Dec 28 09:00:00 2026".
+    let (started, arguments) = line.split_at_checked(24)?;
+    Some(Process { started: started.to_owned(), arguments: arguments.to_owned() })
 }
 
 #[derive(Deserialize)]
@@ -160,14 +216,34 @@ struct Line<T> {
     payload: T,
 }
 
-fn provider(file: &Path) -> Result<String> {
-    #[derive(Deserialize)]
-    struct Meta {
-        model_provider: String,
-    }
+#[derive(Deserialize)]
+struct Meta {
+    id: String,
+    model_provider: String,
+}
+
+fn meta(file: &Path) -> Result<Meta> {
     let mut line = String::new();
     BufReader::new(File::open(file)?).read_line(&mut line)?;
-    Ok(serde_json::from_str::<Line<Meta>>(&line)?.payload.model_provider)
+    Ok(serde_json::from_str::<Line<Meta>>(&line)?.payload)
+}
+
+/// Codex keeps the names of all sessions in one file next to the folder of the session files.
+fn thread_name(file: &Path, metas: &[Meta]) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Entry {
+        id: String,
+        thread_name: String,
+    }
+    let sessions = file.ancestors().find(|folder| folder.ends_with("sessions"))?;
+    let index = fs::read_to_string(sessions.with_file_name("session_index.jsonl")).ok()?;
+    // A new name is added at the end, and the old one stays.
+    index
+        .lines()
+        .rev()
+        .filter_map(|line| serde_json::from_str::<Entry>(line).ok())
+        .find(|entry| metas.iter().any(|meta| meta.id == entry.id))
+        .map(|entry| entry.thread_name)
 }
 
 /// These files grow to tens of megabytes, so only the end is read.

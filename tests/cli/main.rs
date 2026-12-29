@@ -531,26 +531,47 @@ fn everything_was_read(state: &serde_json::Value) -> bool {
 fn agents(home: &Home) {
     home.tool(
         "claude",
-        r#"echo '[{"pid":1,"cwd":"/work/secret/site","status":"busy","name":"fix login"},{"pid":2,"cwd":"/work/api","status":"new-word"}]'"#,
+        r#"echo '[{"pid":1,"sessionId":"s1","cwd":"/work/site","status":"busy","name":"fix login"},{"pid":2,"sessionId":"s2","cwd":"/work/api","status":"new-word"}]'"#,
     );
     home.tool("pgrep", "echo 3; echo 4; echo 5");
     home.tool(
         "ps",
-        r#"case "$5" in
+        r#"for pid; do :; done
+printf 'Mon Dec 28 09:00:00 2026 '
+case "$pid" in
 1) echo 'claude --settings {"env":{"ANTHROPIC_BASE_URL":"http://llm.example:11434"}}' ;;
 3) echo 'codex -c model_providers.oml.base_url="http://llm.example:11434/v1/"' ;;
 5) echo 'codex app-server' ;;
 *) echo agent ;;
 esac"#,
     );
-    let sessions = home.path.join("sessions");
+    let sessions = home.path.join("codex/sessions/2026");
     fs::create_dir_all(&sessions).unwrap();
-    let meta = r#"{"type":"session_meta","payload":{"model_provider":"openai"}}"#;
+    let meta = |id: &str| format!(r#"{{"type":"session_meta","payload":{{"id":"{id}","model_provider":"openai"}}}}"#);
     let event = |kind: &str| format!(r#"{{"type":"event_msg","payload":{{"type":"{kind}"}}}}"#);
     let (started, complete) = (event("task_started"), event("task_complete"));
-    fs::write(sessions.join("3.jsonl"), format!("{meta}\n{started}\n{complete}\n{started}\n")).unwrap();
-    fs::write(sessions.join("4.jsonl"), format!("{meta}\n{started}\n{complete}\n")).unwrap();
+    fs::write(sessions.join("3.jsonl"), format!("{}\n{started}\n{complete}\n{started}\n", meta("s3"))).unwrap();
+    fs::write(sessions.join("4.jsonl"), format!("{}\n{started}\n{complete}\n", meta("s4"))).unwrap();
+    fs::write(
+        home.path.join("codex/session_index.jsonl"),
+        "{\"id\":\"s4\",\"thread_name\":\"old\"}\n{\"id\":\"s4\",\"thread_name\":\"new\"}\n",
+    )
+    .unwrap();
     home.tool("lsof", &format!("printf 'p1\\nfcwd\\nn/work/tool\\nf9\\nn{}/%s.jsonl\\n' \"$3\"", sessions.display()));
+}
+
+/// tuios with the agents 2 and 3 in its panes, and one window on the session `front`.
+fn tuios(home: &Home) {
+    home.tool(
+        "tuios",
+        r#"case "$1" in
+list-agents) echo '{"success":true,"agents":[
+    {"session":"-back","window_id":"w2","agent_session_id":"s2","needs_you":false},
+    {"session":"front","window_id":"w3","agent_session_id":"s3","needs_you":true},
+    {"session":"front","window_id":"w9","agent_session_id":""}]}' ;;
+list-clients) echo '[{"client_id":"c1","pid":70,"session":""},{"client_id":"c2","pid":71,"session":"front"}]' ;;
+esac"#,
+    );
 }
 
 #[test]
@@ -559,15 +580,86 @@ fn app_tells_which_agents_work_and_which_use_the_server() {
     agents(&home);
     let state = App::start(&home).state(everything_was_read);
     assert_eq!(state["server"]["value"]["gpu_percent"], 42);
+    let started = "Mon Dec 28 09:00:00 2026";
     assert_eq!(
         state["agents"]["value"],
         json!({ "unreadable": [], "found": [
-            { "program": "claude_code", "pid": 1, "name": "fix login", "folder": "site", "state": "working", "on_server": true },
-            { "program": "claude_code", "pid": 2, "name": null, "folder": "api", "state": null, "on_server": false },
-            { "program": "codex", "pid": 3, "name": null, "folder": "tool", "state": "working", "on_server": true },
-            { "program": "codex", "pid": 4, "name": null, "folder": "tool", "state": "idle", "on_server": false },
+            { "program": "claude_code", "pid": 1, "name": "fix login", "folder": "/work/site", "started": started,
+              "state": "working", "on_server": true, "pane": null },
+            { "program": "claude_code", "pid": 2, "name": null, "folder": "/work/api", "started": started,
+              "state": null, "on_server": false, "pane": null },
+            { "program": "codex", "pid": 3, "name": null, "folder": "/work/tool", "started": started,
+              "state": "working", "on_server": true, "pane": null },
+            { "program": "codex", "pid": 4, "name": "new", "folder": "/work/tool", "started": started,
+              "state": "idle", "on_server": false, "pane": null },
         ] })
     );
+}
+
+#[test]
+fn app_learns_from_tuios_who_waits_and_where() {
+    let home = server();
+    agents(&home);
+    tuios(&home);
+    let state = App::start(&home).state(everything_was_read);
+    let found = &state["agents"]["value"]["found"];
+    assert_eq!(found[0]["pane"], json!(null));
+    assert_eq!(found[1]["pane"], json!({ "session": "-back", "window_id": "w2" }));
+    assert_eq!(found[2]["state"], "waiting", "its file says working, but tuios knows better");
+}
+
+#[test]
+fn app_does_not_call_a_tuios_that_it_cannot_read_absent() {
+    let home = server();
+    agents(&home);
+    let unreadable = |script| {
+        home.tool("tuios", script);
+        let state = App::start(&home).state(everything_was_read);
+        assert_eq!(state["agents"]["value"]["found"].as_array().unwrap().len(), 4);
+        state["agents"]["value"]["unreadable"].clone()
+    };
+    assert_eq!(unreadable("echo '[]'"), json!(["tuios"]));
+    assert_eq!(unreadable("exit 1"), json!(["tuios"]));
+    assert_eq!(unreadable("exit 3"), json!([]), "it is not running");
+}
+
+#[test]
+fn app_goes_to_the_pane_of_an_agent() {
+    let home = server();
+    agents(&home);
+    tuios(&home);
+    let app = App::start(&home);
+    app.state(everything_was_read);
+    let go = |pid: &str, key: &str| app.send(&format!("POST /go/{pid}"), &app.host, key);
+    let moves = || -> Vec<String> {
+        let moved = |line: &&str| line.contains("focus-window") || line.contains("switch-session");
+        home.calls().lines().filter(moved).map(str::to_owned).collect()
+    };
+
+    assert!(go("2", "").starts_with("HTTP/1.1 403"));
+    assert!(go("1", &app.key).starts_with("HTTP/1.1 404"), "it is in no pane");
+    assert!(go("w2", &app.key).starts_with("HTTP/1.1 404"));
+    assert_eq!(moves(), Vec::<String>::new());
+
+    assert!(go("3", &app.key).starts_with("HTTP/1.1 204"));
+    assert_eq!(moves(), ["tuios focus-window --session front w3"], "the window shows this session already");
+    assert!(go("2", &app.key).starts_with("HTTP/1.1 204"));
+    assert_eq!(moves()[1..], ["tuios focus-window --session -back w2", "tuios switch-session --client c2 -- -back"]);
+
+    #[cfg(target_os = "macos")]
+    {
+        home.tool("open", "");
+        let helper = "/Applications/My Term.app/Contents/Helper.app/Contents/MacOS/Helper";
+        home.tool("ps", &format!("case \"$*\" in *71) echo ' 70 -zsh' ;; *70) echo '  1 {helper}' ;; esac"));
+        assert!(go("3", &app.key).starts_with("HTTP/1.1 204"));
+        assert!(home.calls().ends_with("\nopen /Applications/My Term.app\n"), "{}", home.calls());
+    }
+
+    home.tool("tuios", "[ $1 = list-clients ] && echo '[]'");
+    let answer = go("2", &app.key);
+    assert!(answer.starts_with("HTTP/1.1 409") && answer.contains("tuios attach -back"), "{answer}");
+    home.tool("tuios", "printf 'the pane is gone\\nFix: look elsewhere\\n' >&2; exit 1");
+    assert!(go("2", &app.key).ends_with("\r\n\r\nthe pane is gone"));
 }
 
 #[test]

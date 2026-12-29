@@ -122,10 +122,14 @@ pub(crate) fn run(config: &Config, open: bool) -> Result<()> {
                 thread::sleep(REFRESH);
             }
         });
+        let (host, key, shared) = (&host, &key, &shared);
         for request in http.incoming_requests() {
-            let response = answer(&request, &host, &key, &shared);
-            // Fails when the page is already closed.
-            request.respond(response).ok();
+            // Going to a pane can take a while, and the page asks for the state meanwhile.
+            scope.spawn(move || {
+                let response = answer(&request, host, key, shared);
+                // Fails when the page is already closed.
+                request.respond(response).ok();
+            });
         }
     });
     Ok(())
@@ -135,17 +139,29 @@ fn answer(request: &Request, host: &str, key: &str, shared: &Shared) -> Response
     let header = |name: &'static str| {
         request.headers().iter().find(|header| header.field.equiv(name)).map(|header| header.value.as_str())
     };
-    let refuse = |code: u16| Response::from_string("").with_status_code(code);
+    let empty = |code: u16| Response::from_string("").with_status_code(code);
     // Another site can point its own name at this computer. Its requests carry that name.
     if header("Host") != Some(host) {
-        return refuse(403);
+        return empty(403);
+    }
+    if let (Method::Post, Some(pid)) = (request.method(), request.url().strip_prefix("/go/")) {
+        if header(KEY_HEADER) != Some(key) {
+            return empty(403);
+        }
+        // The page names an agent that this program found itself, and never a pane or a command.
+        let pane = pid.parse().ok().and_then(|pid| shared.with(|view| view.agents.value.as_ref()?.pane(pid).cloned()));
+        return match pane.map(|pane| pane.show()) {
+            None => empty(404),
+            Some(Ok(())) => empty(204),
+            Some(Err(error)) => Response::from_string(format!("{error:#}")).with_status_code(409),
+        };
     }
     if *request.method() != Method::Get {
-        return refuse(405);
+        return empty(405);
     }
     let (kind, body) = match request.url() {
         "/" => ("text/html; charset=utf-8", PAGE.to_owned()),
-        "/state" if header(KEY_HEADER) != Some(key) => return refuse(403),
+        "/state" if header(KEY_HEADER) != Some(key) => return empty(403),
         "/state" => {
             let body = shared.with(|view| {
                 view.asked = Some(Instant::now());
@@ -154,10 +170,10 @@ fn answer(request: &Request, host: &str, key: &str, shared: &Shared) -> Response
             shared.page_asked.notify_all();
             match body {
                 Ok(body) => ("application/json", body),
-                Err(_) => return refuse(500),
+                Err(_) => return empty(500),
             }
         }
-        _ => return refuse(404),
+        _ => return empty(404),
     };
     [
         ("Content-Type", kind),

@@ -48,7 +48,7 @@ Set up oh-my-llm for me. Follow https://raw.githubusercontent.com/chloe-codes1/o
 | `oml logs [SERVICE]` | Follow the log of a service |
 | `oml free` | Unload the model to free memory |
 | `oml restart SERVICE` | Restart a service. The server asks for its password |
-| `oml app` | Open a page that shows the server, the agents on this computer, and which of them use the server |
+| `oml app` | Open a page that shows the server, the agents on this computer, and which of them use the server. For an agent in [tuios](https://github.com/Gaurav-Gosain/tuios), it can go to its pane |
 | `oml doctor` | Check the setup and say how to fix it |
 
 `oml claude` and `oml codex` pass every argument on: `oml claude "fix the failing test"`, `oml codex exec "explain this repo"`.
