@@ -1,12 +1,12 @@
 //! What the server is doing now: one script collects it, one parser reads it.
 
-use std::fmt::Write;
+use std::{fmt::Write, process::Command};
 
-use anyhow::Result;
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    config::{Config, Name, OLLAMA},
+    config::{Config, Name, OLLAMA, Url},
     ssh::Server,
 };
 
@@ -125,6 +125,19 @@ fn script(config: &Config) -> Result<String> {
 
 pub(crate) fn read(config: &Config, server: &Server<'_>) -> Result<Status> {
     Ok(parse(&server.run(&script(config)?)?))
+}
+
+/// What Ollama itself tells to someone who has no account on the server: its models.
+pub(crate) fn read_without_ssh(url: &Url) -> Result<Status> {
+    let ask = |path: &str| {
+        let output = Command::new("curl")
+            .args(["-fsS", "-m", "5", &format!("{url}/api/{path}")])
+            .output()
+            .context("could not run curl")?;
+        ensure!(output.status.success(), "Ollama at {url} does not answer. Run `oml doctor` to find out why");
+        Ok(String::from_utf8_lossy(&output.stdout).replace('\n', " "))
+    };
+    Ok(parse(&format!("@ps\n{}\n@tags\n{}\n", ask("ps")?, ask("tags")?)))
 }
 
 fn parse(output: &str) -> Status {

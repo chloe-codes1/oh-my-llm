@@ -1,10 +1,13 @@
 //! `oml`: watch and use an LLM server that runs on your own Mac.
 
 mod agents;
+mod app;
 mod config;
 mod doctor;
+mod sessions;
 mod ssh;
 mod status;
+mod tuios;
 mod view;
 
 use std::{
@@ -47,6 +50,12 @@ enum Command {
     Status(Output),
     /// Show the status and refresh it until ctrl+c
     Watch,
+    /// Open a page that shows the server and the agents on this computer
+    App {
+        /// Print the address and open nothing
+        #[arg(long)]
+        no_open: bool,
+    },
     /// Follow the log of a service
     Logs {
         #[arg(default_value = OLLAMA)]
@@ -140,6 +149,7 @@ fn run(command: Command, config: &Config) -> Result<ExitCode> {
             print(&text)?;
         }
         Command::Watch => watch(config, &server?)?,
+        Command::App { no_open } => app::run(config, !no_open)?,
         Command::Logs { service } => {
             let server = server?;
             let path = server.run(&status::log_path_script(config.service(&service)?))?;
@@ -206,7 +216,8 @@ fn doctor(config: &Config, server: Option<&Server<'_>>, output: &Output) -> Resu
 
 /// Unlike `println!`, does not panic when the reader is gone, as in `oml status | head`.
 fn print(text: &str) -> Result<()> {
-    match writeln!(io::stdout(), "{text}") {
+    // In one piece: a script that reads only the first line of `oml app` must not end it.
+    match io::stdout().write_all(format!("{text}\n").as_bytes()) {
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => std::process::exit(0),
         result => Ok(result?),
     }
