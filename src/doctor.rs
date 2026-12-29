@@ -1,4 +1,4 @@
-use std::env;
+use std::{io::ErrorKind, process::Command};
 
 use anyhow::Result;
 use serde::Serialize;
@@ -65,9 +65,13 @@ pub(crate) fn run(config: &Config, server: Option<&Server<'_>>) -> Result<Vec<Ch
             .then(|| format!("{url} does not answer. Is Tailscale on, and does OLLAMA_HOST allow it?")),
     );
     for program in ["claude", "codex"] {
-        let path = env::var_os("PATH").unwrap_or_default();
-        let found = env::split_paths(&path).any(|folder| folder.join(program).is_file());
-        check(program.to_owned(), (!found).then(|| "not installed on this computer".to_owned()));
+        // A file with that name is not enough. It can lack a library, or the permission to run.
+        let problem = match Command::new(program).arg("--version").output() {
+            Ok(output) if output.status.success() => None,
+            Err(error) if error.kind() == ErrorKind::NotFound => Some("not installed on this computer".to_owned()),
+            _ => Some(format!("does not start. Run `{program} --version` to see why")),
+        };
+        check(program.to_owned(), problem);
     }
     Ok(checks)
 }
