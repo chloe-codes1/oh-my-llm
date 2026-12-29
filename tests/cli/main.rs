@@ -412,6 +412,20 @@ fn doctor_passes_a_healthy_setup_and_names_each_problem() {
 }
 
 #[test]
+fn doctor_fails_for_an_agent_that_is_there_but_does_not_start() {
+    let home = server();
+    configure(&home, NO_SSH);
+    home.tool("claude", "exit 1");
+    let codex = home.tools().join("codex");
+    fs::remove_file(&codex).unwrap();
+    fs::write(&codex, "not executable").unwrap();
+    let shown = text(&home.run(&["doctor"]));
+    for problem in ["FAIL  claude: does not start", "FAIL  codex: does not start"] {
+        assert!(shown.contains(problem), "{problem:?} is missing from\n{shown}");
+    }
+}
+
+#[test]
 fn without_ssh_the_agents_and_doctor_still_work() {
     let home = server();
     configure(&home, NO_SSH);
