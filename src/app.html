@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>oml</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --ground: light-dark(#f4f5f3, #15181a); --card: light-dark(#fff, #1f2427); --edge: light-dark(#dcdfda, #30373b);
+    --text: light-dark(#1c2220, #e6eae7); --soft: light-dark(#5f6a65, #98a39e); --track: light-dark(#e6e9e4, #2c3337);
+    --live: light-dark(#1b7f4b, #5fd08f); --call: light-dark(#a85b00, #f0b254); --bad: light-dark(#b3352b, #ff8b7e);
+  }
+  * { box-sizing: border-box; margin: 0 }
+  body { font: 14px/1.45 system-ui, sans-serif; background: var(--ground); color: var(--text); min-height: 100vh; padding: 20px 28px 32px }
+  header { display: flex; gap: 20px; align-items: baseline; margin-bottom: 28px; flex-wrap: wrap }
+  h1 { font-size: 17px } h2 { font-size: 15px } h3 { font-size: 12px; font-weight: 600; color: var(--soft); margin: 18px 0 6px }
+  .soft { color: var(--soft) } .bad { color: var(--bad) }
+  main { position: relative; display: grid; grid-template-columns: 130px minmax(280px, 400px) minmax(300px, 380px); justify-content: space-between; align-items: center; gap: 32px; max-width: 1240px; margin: auto }
+  svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; fill: none; overflow: visible }
+  path { stroke: var(--edge); stroke-width: 1.5 }
+  path.on { stroke: var(--live); stroke-width: 2.5; opacity: .55 }
+  path.on.working { opacity: 1; stroke-dasharray: 7 6; animation: flow .7s linear infinite }
+  @keyframes flow { to { stroke-dashoffset: -13 } }
+  @media (prefers-reduced-motion: reduce) { path.on.working { animation: none } }
+  .card { position: relative; background: var(--card); border: 1px solid var(--edge); border-radius: 10px; padding: 12px 14px }
+  #here { text-align: center; padding: 16px 8px }
+  #folders { display: grid; gap: 14px }
+  .agent { display: grid; grid-template-columns: 14px 1fr auto; align-items: center; padding: 5px 0 }
+  .agent + .agent { border-top: 1px solid var(--track) }
+  .name { min-width: 0; overflow-wrap: anywhere; padding-right: 10px }
+  .dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--soft) }
+  .working .dot, .running .dot, .loaded .dot { background: var(--live); border-color: var(--live) }
+  .waiting .dot { background: var(--call); border-color: var(--call) } .waiting .state { color: var(--call); font-weight: 600 }
+  .working .state { color: var(--live); font-weight: 600 }
+  .stopped .dot, .not_installed .dot { border-color: var(--bad) }
+  .tag { font-size: 11px; color: var(--live); border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; margin-left: 6px; white-space: nowrap }
+  .bar { display: grid; grid-template-columns: 88px 1fr auto; gap: 10px; align-items: center; padding: 3px 0 }
+  .bar b { font-weight: 400; text-align: right; min-width: 104px; white-space: nowrap } .track { height: 6px; border-radius: 3px; background: var(--track); overflow: hidden }
+  .track i { display: block; height: 100%; background: var(--live) } .full i { background: var(--call) }
+  .row { display: flex; gap: 8px; align-items: center; padding: 2px 0 } .row > :last-child { margin-left: auto }
+  .bar b, .row, header { font-variant-numeric: tabular-nums }
+  @media (max-width: 960px) { body { padding: 16px } main { grid-template-columns: 1fr; gap: 16px } svg, #here { display: none } }
+</style>
+<header><h1>oml</h1><p id="summary" class="soft">Looking around...</p><p id="trouble" class="bad" role="status"></p></header>
+<main>
+  <svg aria-hidden="true"></svg>
+  <section id="here" class="card"><h2>This computer</h2><p id="count" class="soft"></p></section>
+  <section id="folders" aria-label="Agents on this computer"></section>
+  <section id="server" class="card" aria-label="Server"></section>
+</main>
+<script>
+  const key = location.hash.slice(1), $ = id => document.getElementById(id)
+  const names = { claude_code: "Claude Code", codex: "Codex", chat: "Chat" }
+  const states = { working: "working", waiting: "needs you", idle: "idle", running: "running", stopped: "stopped", not_installed: "not installed" }
+  // Text only: a folder can have any name, also one that looks like HTML.
+  const el = (tag, cls, ...inside) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...inside); return e }
+  const gb = n => (n / 1e9).toFixed(n < 1e10 ? 1 : 0) + " GB"
+  const time = s => new Date(s * 1000).toLocaleTimeString()
+  const unknown = () => el("span", "soft", "unknown")
+
+  function bar(label, part, text) {
+    const track = el("div", part > .9 ? "track full" : "track"), fill = el("i")
+    fill.style.width = Math.min(100, (part ?? 0) * 100) + "%"; track.append(fill)
+    return el("div", "bar", el("span", "", label), track, el("b", "", text ?? unknown()))
+  }
+  const row = (cls, name, end) => el("div", "row " + cls, el("span", "dot"), el("span", "", name), el("span", "soft", end))
+  const share = (a, b) => a == null || !b ? null : a / b
+
+  function drawServer(view) {
+    const { value: s, read_at, problem } = view.server, box = $("server")
+    if (!s) return box.replaceChildren(el("h2", "", "Your server"), el("p", problem ? "bad" : "soft", problem ?? "Asking..."))
+    const out = [el("h2", "", "Your server"), el("p", "soft", (s.uptime ? "up " + s.uptime + ", " : "") + "read at " + time(read_at))]
+    if (problem) out.push(el("p", "bad", "It does not answer now. These are the last values."), el("p", "soft", problem))
+    if (view.ssh) {
+      const disk = s.disk_free_bytes == null || !s.disk_total_bytes ? null : 1 - s.disk_free_bytes / s.disk_total_bytes
+      out.push(el("h3", "", "Resources"),
+        bar("GPU", share(s.gpu_percent, 100), s.gpu_percent == null ? null : s.gpu_percent + "%"),
+        bar("GPU memory", share(s.gpu_memory_bytes, s.gpu_memory_limit_bytes), s.gpu_memory_bytes == null ? null : gb(s.gpu_memory_bytes) + (s.gpu_memory_limit_bytes ? " of " + gb(s.gpu_memory_limit_bytes) : "")),
+        bar("Memory", share(s.memory_used_percent, 100), s.memory_used_percent == null ? null : s.memory_used_percent + "%"),
+        bar("Disk", disk, s.disk_free_bytes == null ? null : gb(s.disk_free_bytes) + " free"))
+    } else out.push(el("p", "soft", "The config has no ssh hosts, so only its models are known."))
+    out.push(el("h3", "", "Models"))
+    if (!s.models) out.push(unknown())
+    else if (!s.models.length) out.push(el("p", "soft", "none installed"))
+    else for (const m of s.models) out.push(row(m.loaded ? "loaded" : "", m.name, m.loaded ? "loaded, " + gb(m.loaded.memory_bytes) : "on disk"))
+    if (view.ssh) {
+      out.push(el("h3", "", "Services"), ...s.services.map(x => row(x.state, x.name, states[x.state])), el("h3", "", "Last requests"))
+      if (!s.recent_requests) out.push(unknown())
+      else if (!s.recent_requests.length) out.push(el("p", "soft", "none yet"))
+      else for (const r of [...s.recent_requests].reverse())
+        out.push(el("div", "row", el("span", "soft", r.at.split(" ").pop()), el("span", "", names[r.client]), el("span", r.status < 400 ? "" : "bad", r.duration + (r.status < 400 ? "" : ", error " + r.status))))
+    }
+    box.replaceChildren(...out)
+  }
+
+  function drawAgents(view) {
+    const { value } = view.agents
+    if (!value) return
+    const order = { waiting: 0, working: 1 }, rank = a => order[a.state] ?? 2, groups = new Map()
+    for (const a of [...value.found].sort((a, b) => rank(a) - rank(b) || a.pid - b.pid)) {
+      const folder = a.folder ?? "unknown folder"
+      groups.set(folder, [...groups.get(folder) ?? [], a])
+    }
+    const cards = [...groups].map(([folder, agents]) => el("article", "card folder", el("h2", "", folder), ...agents.map(a => {
+      const name = el("span", "name", a.name ? a.name + " " : "", el("span", a.name ? "soft" : "", names[a.program]))
+      if (a.on_server) name.append(el("span", "tag", "your server"))
+      if (a.on_server === null) name.append(el("span", "soft", "  model unknown"))
+      const line = el("div", "agent " + (a.state ?? "") + (a.on_server ? " on" : ""), el("span", "dot"), name, el("span", "state soft", states[a.state] ?? "unknown"))
+      return line
+    })))
+    for (const p of value.unreadable) cards.push(el("p", "bad", "Could not read the sessions of " + names[p] + "."))
+    if (!cards.length) cards.push(el("p", "soft", "No agent runs here. Start one with oml claude or oml codex."))
+    $("folders").replaceChildren(...cards)
+    const n = state => value.found.filter(a => a.state === state).length
+    $("count").textContent = value.found.length + (value.found.length === 1 ? " agent" : " agents")
+    $("summary").textContent = [n("working") + " working", n("waiting") && n("waiting") + " need you", value.found.filter(a => a.on_server).length + " on your server"].filter(Boolean).join("  ·  ")
+  }
+
+  function drawLines() {
+    const svg = document.querySelector("svg"), base = svg.getBoundingClientRect(), lines = []
+    const at = (e, side) => { const r = e.getBoundingClientRect(); return [r[side] - base.left, r.top + r.height / 2 - base.top] }
+    const line = (from, to, cls) => {
+      const [[x, y], [u, v]] = [from, to], mid = (x + u) / 2, p = document.createElementNS(svg.namespaceURI, "path")
+      p.setAttribute("d", `M${x} ${y} C${mid} ${y} ${mid} ${v} ${u} ${v}`); p.setAttribute("class", cls); lines.push(p)
+    }
+    for (const f of document.querySelectorAll(".folder")) line(at($("here"), "right"), at(f, "left"), "")
+    for (const a of document.querySelectorAll(".agent.on")) { const [x, y] = at(a, "right"); line([x + 15, y], at($("server"), "left"), a.className.replace("agent", "")) }
+    svg.replaceChildren(...lines)
+  }
+
+  let last = ""
+  async function refresh() {
+    try {
+      const answer = await fetch("/state", { headers: { "X-Oml-Key": key } })
+      $("trouble").textContent = answer.ok ? "" : "This address is old. Use the one that oml app printed."
+      if (answer.ok) {
+        const text = await answer.text()
+        // Drawing again would restart the moving lines.
+        if (text !== last) { last = text; const view = JSON.parse(text); drawServer(view); drawAgents(view); drawLines() }
+      }
+    } catch { $("trouble").textContent = "oml app has stopped. Start it again to go on." }
+    setTimeout(refresh, last.includes('"read_at":null') || !last ? 500 : 3000)
+  }
+  addEventListener("resize", drawLines)
+  refresh()
+</script>
+</html>

@@ -1,8 +1,10 @@
 //! `oml`: watch and use an LLM server that runs on your own Mac.
 
 mod agents;
+mod app;
 mod config;
 mod doctor;
+mod sessions;
 mod ssh;
 mod status;
 mod view;
@@ -47,6 +49,12 @@ enum Command {
     Status(Output),
     /// Show the status and refresh it until ctrl+c
     Watch,
+    /// Open a page that shows the server and the agents on this computer
+    App {
+        /// Print the address and open nothing
+        #[arg(long)]
+        no_open: bool,
+    },
     /// Follow the log of a service
     Logs {
         #[arg(default_value = OLLAMA)]
@@ -140,6 +148,7 @@ fn run(command: Command, config: &Config) -> Result<ExitCode> {
             print(&text)?;
         }
         Command::Watch => watch(config, &server?)?,
+        Command::App { no_open } => app::run(config, !no_open)?,
         Command::Logs { service } => {
             let server = server?;
             let path = server.run(&status::log_path_script(config.service(&service)?))?;

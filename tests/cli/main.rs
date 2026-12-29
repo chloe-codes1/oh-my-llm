@@ -2,8 +2,9 @@ mod home;
 
 use std::{
     fs,
-    io::Read,
-    process::Stdio,
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpStream,
+    process::{Child, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -474,4 +475,160 @@ fn a_wrong_config_is_refused_before_anything_runs() {
     assert_eq!(output.status.code(), Some(2));
     assert!(text(&output).contains("config.example.toml"), "{}", text(&output));
     assert_eq!(home.calls(), "");
+}
+
+/// A running `oml app`, stopped at the end of the test.
+struct App {
+    child: Child,
+    host: String,
+    key: String,
+}
+
+impl App {
+    fn start(home: &Home) -> Self {
+        let mut child = home.oml().args(["app", "--no-open"]).stdout(Stdio::piped()).spawn().unwrap();
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        let (host, key) = line.trim().strip_prefix("http://").unwrap().split_once("/#").unwrap();
+        Self { child, host: host.to_owned(), key: key.to_owned() }
+    }
+
+    fn send(&self, request: &str, host: &str, key: &str) -> String {
+        let mut stream = TcpStream::connect(&self.host).unwrap();
+        write!(stream, "{request} HTTP/1.1\r\nHost: {host}\r\nX-Oml-Key: {key}\r\nConnection: close\r\n\r\n").unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        answer
+    }
+
+    /// Asks like a page does, until the answer is ready.
+    fn state(&self, ready: impl Fn(&serde_json::Value) -> bool) -> serde_json::Value {
+        let start = Instant::now();
+        loop {
+            let answer = self.send("GET /state", &self.host, &self.key);
+            let state = serde_json::from_str(answer.split_once("\r\n\r\n").unwrap().1).unwrap();
+            if ready(&state) {
+                return state;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "never ready: {state}");
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        self.child.kill().ok();
+        self.child.wait().ok();
+    }
+}
+
+fn everything_was_read(state: &serde_json::Value) -> bool {
+    !state["server"]["value"].is_null() && !state["agents"]["value"].is_null()
+}
+
+/// Four agents: Claude Code and Codex, each once on the server and once on a cloud model.
+fn agents(home: &Home) {
+    home.tool(
+        "claude",
+        r#"echo '[{"pid":1,"cwd":"/work/secret/site","status":"busy","name":"fix login"},{"pid":2,"cwd":"/work/api","status":"new-word"}]'"#,
+    );
+    home.tool("pgrep", "echo 3; echo 4; echo 5");
+    home.tool(
+        "ps",
+        r#"case "$5" in
+1) echo 'claude --settings {"env":{"ANTHROPIC_BASE_URL":"http://llm.example:11434"}}' ;;
+3) echo 'codex -c model_providers.oml.base_url="http://llm.example:11434/v1/"' ;;
+5) echo 'codex app-server' ;;
+*) echo agent ;;
+esac"#,
+    );
+    let sessions = home.path.join("sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    let meta = r#"{"type":"session_meta","payload":{"model_provider":"openai"}}"#;
+    let event = |kind: &str| format!(r#"{{"type":"event_msg","payload":{{"type":"{kind}"}}}}"#);
+    let (started, complete) = (event("task_started"), event("task_complete"));
+    fs::write(sessions.join("3.jsonl"), format!("{meta}\n{started}\n{complete}\n{started}\n")).unwrap();
+    fs::write(sessions.join("4.jsonl"), format!("{meta}\n{started}\n{complete}\n")).unwrap();
+    home.tool("lsof", &format!("printf 'p1\\nfcwd\\nn/work/tool\\nf9\\nn{}/%s.jsonl\\n' \"$3\"", sessions.display()));
+}
+
+#[test]
+fn app_tells_which_agents_work_and_which_use_the_server() {
+    let home = server();
+    agents(&home);
+    let state = App::start(&home).state(everything_was_read);
+    assert_eq!(state["server"]["value"]["gpu_percent"], 42);
+    assert_eq!(
+        state["agents"]["value"],
+        json!({ "unreadable": [], "found": [
+            { "program": "claude_code", "pid": 1, "name": "fix login", "folder": "site", "state": "working", "on_server": true },
+            { "program": "claude_code", "pid": 2, "name": null, "folder": "api", "state": null, "on_server": false },
+            { "program": "codex", "pid": 3, "name": null, "folder": "tool", "state": "working", "on_server": true },
+            { "program": "codex", "pid": 4, "name": null, "folder": "tool", "state": "idle", "on_server": false },
+        ] })
+    );
+}
+
+#[test]
+fn app_does_not_call_agents_that_it_cannot_read_none() {
+    let home = server();
+    home.tool("claude", "exit 1");
+    home.tool("pgrep", "exit 1");
+    let state = App::start(&home).state(everything_was_read);
+    assert_eq!(state["agents"]["value"], json!({ "found": [], "unreadable": ["claude_code"] }));
+}
+
+#[test]
+fn app_answers_only_its_own_page() {
+    let home = server();
+    let app = App::start(&home);
+    let page = app.send("GET /", &app.host, "");
+    assert!(page.starts_with("HTTP/1.1 200") && page.contains("default-src 'none'"), "{page}");
+    for (request, host, key, code) in [
+        ("GET /state", app.host.as_str(), "", 403),
+        ("GET /state", "evil.example", app.key.as_str(), 403),
+        ("GET /", "evil.example", "", 403),
+        ("POST /state", app.host.as_str(), app.key.as_str(), 405),
+        ("GET /other", app.host.as_str(), app.key.as_str(), 404),
+    ] {
+        let answer = app.send(request, host, key);
+        assert!(answer.starts_with(&format!("HTTP/1.1 {code}")), "{request} {host}: {answer}");
+        assert!(!answer.contains("agents"), "{answer}");
+    }
+    assert_eq!(home.calls(), "", "nothing is read before a page asks");
+}
+
+#[test]
+fn many_pages_ask_the_server_only_once() {
+    let home = server();
+    let app = App::start(&home);
+    app.state(everything_was_read);
+    for _ in 0..10 {
+        app.state(everything_was_read);
+    }
+    assert_eq!(home.calls().matches("ssh ").count(), 1, "{}", home.calls());
+}
+
+#[test]
+fn app_keeps_the_last_values_when_the_server_is_gone() {
+    let home = server();
+    let app = App::start(&home);
+    app.state(everything_was_read);
+    home.tool("ssh", "echo 'no route' >&2; exit 255");
+    let state = app.state(|state| !state["server"]["problem"].is_null());
+    assert!(state["server"]["problem"].as_str().unwrap().contains("no route"), "{state}");
+    assert_eq!(state["server"]["value"]["gpu_percent"], 42);
+}
+
+#[test]
+fn app_without_ssh_knows_the_models_and_nothing_else() {
+    let home = server();
+    configure(&home, NO_SSH);
+    let state = App::start(&home).state(everything_was_read);
+    let server = &state["server"]["value"];
+    assert_eq!(state["ssh"], false);
+    assert_eq!(server["models"][0]["loaded"]["memory_bytes"], 23_100_000_000_u64);
+    assert_eq!(server["gpu_percent"], json!(null));
+    assert!(!home.calls().contains("ssh"), "{}", home.calls());
 }
