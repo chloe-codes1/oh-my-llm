@@ -67,6 +67,6 @@ It refuses home folder paths and email addresses. To refuse your own words too, 
 2. Correct the changelog there if you want. Do it last: when another pull request is merged, release-plz writes a new one.
 3. Merge it. The workflow tags the commit, builds the programs, publishes the release and updates the Homebrew formula.
 
-If a job fails, for example because no macOS runner was free, use **Re-run failed jobs**, not **Re-run all jobs**: the tag exists by then, so a full run builds nothing. If that happened, delete the draft and the tag, and run it again. The release stays a draft until every program is there.
+If a job fails, for example because no macOS runner was free, use **Re-run failed jobs**, not **Re-run all jobs**: the tag exists by then, so a full run builds nothing. If that happened, delete the draft and release the next version, because a release tag cannot be deleted. The release stays a draft until every program is there.
 
 The last step uses the secret `TAP_KEY`, a deploy key that can write only to `homebrew-tap`.
